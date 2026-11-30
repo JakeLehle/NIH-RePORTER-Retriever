@@ -30,16 +30,17 @@ matchmaker:
     #              Matchmaker's own PO counts can be out of date after portfolio reassignments)
     # matchmaker - use the counts shown on the Matchmaker website
     count_source: current
-    # upper_quartile - (default) drop officers with fewer than min_projects matched grants,
-    #                  then keep those at or above the 75th percentile (Q3) of the rest,
-    #                  Q3 rounded down. e.g. counts 2..21 -> median 2, Q3 3.75 -> keep >= 3
-    # knee           - officers above the "elbow" of the ranked counts
-    # above_median   - officers with more matched grants than the median
-    # min_projects   - officers with >= value matched grants
-    # top_n          - the value top-ranked officers (ties kept)
-    # coverage       - fewest top officers covering >= value (e.g. 0.5) of matched grants
-    method: upper_quartile
-    value: null
+    # upper_percentile - (default) drop officers with fewer than min_projects matched grants,
+    #                    then keep those at or above the `value` percentile of the rest,
+    #                    rounded down. value 0.90 = top 10% (e.g. P90 4.0 -> keep >= 4)
+    # upper_quartile   - the same at 0.75 (top 25%)
+    # knee             - officers above the "elbow" of the ranked counts
+    # above_median     - officers with more matched grants than the median
+    # min_projects     - officers with >= value matched grants
+    # top_n            - the value top-ranked officers (ties kept)
+    # coverage         - fewest top officers covering >= value (e.g. 0.5) of matched grants
+    method: upper_percentile
+    value: 0.90
     min_projects: 2        # officers below this are dropped first (2 = drop single-grant officers)
     max_officers: null     # optional hard cap
 
@@ -78,13 +79,21 @@ summarize:
     port: 11434
     model: llama3.1:8b        # any model you have pulled, e.g. qwen2.5:14b, gemma3:12b, llama3.3:70b
     temperature: 0.2
-    num_ctx: 32768            # context window in tokens; must fit max_chars_per_call (~4 chars/token)
+    # Speed settings (changing these does not invalidate cached grant digests):
+    think: false              # false = switch off reasoning output on models like qwen3 (~2x faster);
+                              # null = leave the model's default
+    num_ctx: 32768            # context for portfolio synthesis; must fit max_chars_per_call (~4 chars/token)
+    num_ctx_digest: 8192      # smaller context for per-grant digests (raised automatically for long grants)
+    num_predict_digest: 1536  # cap on tokens generated per grant digest
     timeout_seconds: 900
     seed: 42
     keep_alive: 30m
   # Character budget per synthesis call. Portfolios whose grant digests exceed
   # this are read in parts, then combined. ~60000 chars ≈ 15k tokens.
   max_chars_per_call: 60000
+  # Grant digests sent to Ollama at the same time. Raise to 2-4 together with
+  # OLLAMA_NUM_PARALLEL on the Ollama server (each slot needs its own KV memory).
+  parallel_requests: 1
   # Override any prompt with your own file (same === SYSTEM === / === USER === format).
   prompts:
     grant_extraction: workflow/prompts/grant_extraction.txt

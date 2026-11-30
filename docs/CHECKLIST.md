@@ -1,6 +1,6 @@
 # NIH RePORTER Retriever — checklist
 
-Last updated 2026-11-30 (Matchmaker input + cutoff update), after the first full run on the home server
+Last updated 2026-11-30 (speed settings + top-10% cutoff), after the server runs
 (1× V100-32GB, `llama3.1:8b` via Ollama, config `config/config.yaml`, Matchmaker off).
 
 ## Done and verified on the server
@@ -93,11 +93,32 @@ Then:
 - [ ] Combined portfolio of all Matchmaker-selected officers (set `matchmaker.group`, or
       make it the default) with one landscape summary.
 
+### Speed (done in code 2026-11-30, test on the server)
+
+Second server run (qwen3.8:27b, 7 officers, 467 grants): 2 of 7 portfolios finished;
+digests took a median 22–26 s (slowest 166–274 s), about 4–5 h for the rest. The
+server's A/B test found reasoning output ("thinking") was the main cost.
+- [x] `think: false` sent at the top level of each request (29 s → 13.5 s per digest
+      in the server test); falls back automatically if a model rejects it.
+- [x] Separate context sizes: `num_ctx_digest: 8192` for grants (auto-raised for long
+      grants), `num_ctx: 32768` for the portfolio synthesis (the server config's
+      `128768` was oversized and probably meant 131072).
+- [x] `num_predict_digest: 1536` cap on each grant digest.
+- [x] `parallel_requests` (default 1) for concurrent digests.
+- [x] Digest cache keyed only on model, temperature, seed, prompt and grant text; speed
+      settings don't invalidate it or rerun finished summaries. One-time cost: this
+      change invalidates digests cached before it (92 on the server).
+- [x] Timing per portfolio (median / p90 / max per digest, cache hits, synthesis time)
+      in the log, the summary JSON and the report header.
+- [x] Officer cutoff `upper_percentile` at 0.90 (top 10%) is the default; on the
+      server's counts it selects exactly the 7 chosen by hand (≥ 4 matched grants).
+- [ ] **On the server:** update the run config (`think: false`, `num_ctx: 32768`,
+      `num_ctx_digest: 8192`), rerun with `parallel_requests: 1`, then 2–3 with
+      `OLLAMA_NUM_PARALLEL`; compare the **Run:** lines.
+- [ ] Spot-check that digests with thinking off are as good as with it on.
+
 ### Later: speed and upkeep
-- [ ] Decide if the long summary time is worth it once quality is graded (≈1 call/min;
-      ~15 h for 18 officers on the first run, cached afterwards).
-- [ ] Parallel digests: run several Ollama requests at once (`OLLAMA_NUM_PARALLEL` +
-      a `summarize.parallel_requests` setting).
+- [ ] Decide if the summary time is worth it once quality is graded.
 - [ ] Shorter digest prompt / smaller digest model, with a larger model for synthesis only.
 - [ ] Scheduled refresh (e.g. monthly) and a "what changed" report: new awards, ended
       grants, PO reassignments since the last run.
@@ -105,7 +126,9 @@ Then:
 - [ ] Optional: export summaries to Word/PDF for sharing.
 
 ## Open decisions
-- [x] Matchmaker cutoff rule: upper quartile, singletons dropped first, rounded down (option B).
+- [x] Matchmaker cutoff rule: singletons dropped first, rounded down (option B); top 10%
+      (`upper_percentile` 0.90) after 25% proved too broad.
+- [x] `parallel_requests` default 1; raise it on the server when testing.
 - [ ] Default cap on Matchmaker officers (`max_officers`, e.g. 10)?
 - [ ] Group Matchmaker-selected officers into one combined portfolio by default?
 - [ ] Default model for summaries once the comparison is done.

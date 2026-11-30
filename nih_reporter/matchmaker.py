@@ -26,9 +26,10 @@ Selecting officers
 The counts are long-tailed (most POs manage one matching grant), so we keep
 only the POs above a cutoff:
 
-  upper_quartile  (default) drop officers below min_projects (default 2), take
-                the 75th percentile (Q3) of the remaining counts, round it down,
-                and keep officers at or above it
+  upper_percentile  (default) drop officers below min_projects (default 2), take
+                the ``value`` percentile (default 0.90 = top 10%) of the remaining
+                counts, round it down, and keep officers at or above it
+  upper_quartile  the same at the 75th percentile (top 25%)
   knee          the "elbow" of the ranked counts: the point where counts stop
                 dropping fast (Kneedle-style maximum distance below the chord)
   above_median  counts strictly above the median count
@@ -62,7 +63,7 @@ log = logging.getLogger(__name__)
 
 BASE = "https://reporter.nih.gov/services/MatchMaker"
 MAX_TEXT_CHARS = 15_000
-METHODS = ("upper_quartile", "knee", "above_median", "min_projects", "top_n", "coverage")
+METHODS = ("upper_percentile", "upper_quartile", "knee", "above_median", "min_projects", "top_n", "coverage")
 
 _lock = threading.Lock()
 _last = 0.0
@@ -173,34 +174,54 @@ def knee_count(counts: list[int]) -> int:
     return c[best_i]
 
 
-def upper_quartile_threshold(counts: list[int], min_projects: int = 2) -> tuple[int, dict[str, Any]]:
-    """Threshold for the default 'upper_quartile' rule.
+def upper_percentile_threshold(counts: list[int], min_projects: int = 2,
+                               percentile: float = 0.90) -> tuple[int, dict[str, Any]]:
+    """Threshold for the 'upper_percentile' rule (default: top 10%).
 
     1. Drop officers with fewer than ``min_projects`` matched grants (default 2,
        i.e. officers with a single matching grant).
-    2. Take the median and the 75th percentile (Q3, linear interpolation) of the
-       remaining counts.
-    3. Threshold = Q3 rounded down; keep officers at or above it.
+    2. Take the median and the given percentile (default 0.90, linear
+       interpolation) of the remaining counts.
+    3. Threshold = that percentile value rounded down; keep officers at or above it.
     The median of the remaining counts must be > 1; if it is not (only possible
     with min_projects < 2), the threshold is raised to 2.
     """
     import math
 
+    if not 0 < percentile < 1:
+        raise ValueError(f"percentile must be between 0 and 1 (e.g. 0.90), got {percentile}")
     kept = sorted(int(c) for c in counts if c >= min_projects)
-    info: dict[str, Any] = {"n_considered": len(kept), "median": None, "q3": None}
+    info: dict[str, Any] = {"n_considered": len(kept), "median": None, "cutoff_value": None,
+                            "percentile": percentile}
     if not kept:
         return max(min_projects, 2), info
     median = statistics.median(kept)
-    q3 = statistics.quantiles(kept, n=4, method="inclusive")[2] if len(kept) > 1 else float(kept[0])
-    t = math.floor(q3)
-    info.update(median=median, q3=q3)
+    if len(kept) > 1:
+        cut = statistics.quantiles(kept, n=100, method="inclusive")
+        # quantiles(n=100) gives the 1st..99th percentiles; interpolate for fractional ones
+        pos = percentile * 100
+        lo = max(1, min(99, math.floor(pos)))
+        hi = max(1, min(99, math.ceil(pos)))
+        value = cut[lo - 1] + (cut[hi - 1] - cut[lo - 1]) * (pos - lo) if hi != lo else cut[lo - 1]
+    else:
+        value = float(kept[0])
+    value = round(value, 6)
+    t = math.floor(value)
+    info.update(median=median, cutoff_value=value)
     if median <= 1:
         t = max(t, 2)
         info["median_guard"] = True
     return max(t, 1), info
 
 
-def select_officers(counts: list[int], method: str = "upper_quartile", value: float | None = None,
+def upper_quartile_threshold(counts: list[int], min_projects: int = 2) -> tuple[int, dict[str, Any]]:
+    """The 'upper_quartile' rule: upper_percentile at 0.75 (top 25%)."""
+    t, info = upper_percentile_threshold(counts, min_projects, 0.75)
+    info["q3"] = info["cutoff_value"]
+    return t, info
+
+
+def select_officers(counts: list[int], method: str = "upper_percentile", value: float | None = None,
                     min_projects: int = 2, max_officers: int | None = None) -> tuple[int, str]:
     """Return (threshold count, explanation). Officers with count >= threshold are kept."""
     if method not in METHODS:
@@ -208,13 +229,15 @@ def select_officers(counts: list[int], method: str = "upper_quartile", value: fl
     c = sorted((int(x) for x in counts), reverse=True)
     if not c:
         return 1, "no program officers returned"
-    if method == "upper_quartile":
-        t, info = upper_quartile_threshold(c, min_projects)
-        if info["q3"] is None:
+    if method in ("upper_percentile", "upper_quartile"):
+        pct = 0.75 if method == "upper_quartile" else float(value if value is not None else 0.90)
+        t, info = upper_percentile_threshold(c, min_projects, pct)
+        if info["cutoff_value"] is None:
             why = f"no officers with {min_projects}+ matched grants"
         else:
-            why = (f"upper quartile of the {info['n_considered']} officers with {min_projects}+ matched "
-                   f"grants: median {info['median']:g}, Q3 {info['q3']:g}, rounded down to {t}")
+            why = (f"top {1 - pct:.0%}: {pct * 100:g}th percentile of the {info['n_considered']} officers "
+                   f"with {min_projects}+ matched grants (median {info['median']:g}) is "
+                   f"{info['cutoff_value']:g}, rounded down to {t}")
             if info.get("median_guard"):
                 why += " (median not above 1, so raised to 2)"
     elif method == "knee":
@@ -294,7 +317,7 @@ def current_officers(core_nums: list[str], active_only: bool = True, api_client=
 
 
 def run_matchmaker(text: str, out_dir: str | Path, active_only: bool = True,
-                   method: str = "upper_quartile", value: float | None = None, min_projects: int = 2,
+                   method: str = "upper_percentile", value: float | None = None, min_projects: int = 2,
                    max_officers: int | None = None, group: str = "",
                    count_source: str = "current",
                    client: MatchmakerClient | None = None, api_client=None) -> dict[str, Any]:
