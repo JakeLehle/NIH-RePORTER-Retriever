@@ -126,12 +126,13 @@ def search(po_names, po_files, opps, texts, include_inactive, out_dir):
                                  "those above a cutoff. Writes program_officers.tsv (selected), selection.md "
                                  "and aims_extracted.txt to --out-dir.")
 @click.argument("aims_file", type=click.Path(exists=True, dir_okay=False))
-@click.option("--method", type=click.Choice(["upper_quartile", "knee", "above_median", "min_projects", "top_n",
-                                             "coverage"]),
-              default="upper_quartile", show_default=True,
-              help="How to choose the cutoff. upper_quartile: drop officers below --min-projects, keep those "
-                   "at or above the 75th percentile of the rest (rounded down).")
-@click.option("--value", type=float, help="N for min_projects / top_n, fraction for coverage (e.g. 0.5).")
+@click.option("--method", type=click.Choice(["upper_percentile", "upper_quartile", "knee", "above_median",
+                                             "min_projects", "top_n", "coverage"]),
+              default="upper_percentile", show_default=True,
+              help="How to choose the cutoff. upper_percentile: drop officers below --min-projects, keep those "
+                   "at or above the --value percentile of the rest (default 0.90 = top 10%), rounded down.")
+@click.option("--value", type=float, help="Percentile for upper_percentile (default 0.90), N for min_projects / "
+                                          "top_n, fraction for coverage (e.g. 0.5).")
 @click.option("--min-projects", type=int, default=2, show_default=True,
               help="Officers below this are dropped first (2 = drop officers with a single matching grant).")
 @click.option("--max-officers", type=int, help="Optional hard cap on selected officers.")
@@ -177,18 +178,23 @@ def matchmaker_cmd(aims_file, method, value, min_projects, max_officers, include
 @click.option("--model", help="Ollama model, e.g. llama3.1:8b")
 @click.option("--host", help="Ollama host [default: http://localhost]")
 @click.option("--port", type=int, help="Ollama port [default: 11434]")
-@click.option("--num-ctx", type=int, help="Context window in tokens.")
+@click.option("--num-ctx", type=int, help="Context window in tokens for the portfolio synthesis.")
+@click.option("--parallel", type=int, help="Grant digests sent to Ollama at the same time [default: 1].")
+@click.option("--think/--no-think", default=None,
+              help="Turn the model's reasoning output on or off [default: off, from the config].")
 @click.option("--out-dir", help="Default: summaries/ next to the grants/ folder.")
-def summarize_cmd(grant_file, config_yaml, model, host, port, num_ctx, out_dir):
+def summarize_cmd(grant_file, config_yaml, model, host, port, num_ctx, parallel, think, out_dir):
     from .summarize import summarize_portfolio
 
     cfg = {}
     if config_yaml:
         cfg = yaml.safe_load(Path(config_yaml).read_text()).get("summarize") or {}
     ollama = dict(cfg.get("ollama") or {})
-    for key, val in {"model": model, "host": host, "port": port, "num_ctx": num_ctx}.items():
+    for key, val in {"model": model, "host": host, "port": port, "num_ctx": num_ctx, "think": think}.items():
         if val is not None:
             ollama[key] = val
+    if parallel is not None:
+        cfg["parallel_requests"] = parallel
     if not ollama.get("model"):
         raise click.UsageError("Give --model or a --config with summarize.ollama.model")
     cfg["ollama"] = ollama

@@ -101,7 +101,7 @@ Matchmaker has no download button, so the pipeline asks it directly. Your aims c
 a **.txt, .docx or .pdf** file. Preview first:
 
 ```bash
-nih-reporter matchmaker my_aims.docx                   # default: upper_quartile cutoff
+nih-reporter matchmaker my_aims.docx                   # default: top 10% (upper_percentile 0.90)
 nih-reporter matchmaker my_aims.pdf --method top_n --value 10
 ```
 
@@ -119,7 +119,7 @@ To make it part of a project run, set in `config.yaml`:
 matchmaker:
   enabled: true
   aims_file: my_aims.docx          # .txt, .docx or .pdf
-  selection: {method: upper_quartile, min_projects: 2, max_officers: null}
+  selection: {method: upper_percentile, value: 0.90, min_projects: 2, max_officers: null}
 ```
 The selected officers are then added to any `program_officers` table and the rest of the
 pipeline runs over all of them (a Snakemake checkpoint). Changing the aims file or the
@@ -135,12 +135,17 @@ the 500 similar projects were active, managed by 111 officers, 73 of whom had a 
 one; Matchmaker credited 32 officers with 2+ projects who held none of them as active
 grants. Use `count_source: matchmaker` to reproduce the website's numbers.
 
-**Choosing the cutoff** (`selection.method`). The default, `upper_quartile`:
+**Choosing the cutoff** (`selection.method`). The default, `upper_percentile` with
+`value: 0.90` (the top 10%):
 
 1. drop officers with fewer than `min_projects` actively funded similar grants
    (default 2, i.e. drop officers with a single one);
-2. take the median and the 75th percentile (Q3) of the remaining counts;
-3. keep officers at or above Q3, **rounded down** (Q3 = 3.75 → keep ≥ 3).
+2. take the median and the 90th percentile of the remaining counts;
+3. keep officers at or above that percentile, **rounded down** (6.3 → keep ≥ 6).
+
+`value: 0.75` (or `method: upper_quartile`) gives the top 25%, which proved too broad on
+the first real run: for HPV/HNSCC aims (109 officers, 43 with 2+) it kept 22 officers,
+while 0.90 keeps the 7 with ≥ 4 matched grants.
 
 The median of the remaining counts is then always above 1 (if you set `min_projects: 1`
 and it is not, the threshold is raised to 2). `max_officers` is an optional cap, and
@@ -148,7 +153,8 @@ officers tied at the cutoff are kept together. With the test above (111 officers
 
 | Method | Keeps | Result in the test |
 |---|---|---|
-| `upper_quartile` (default) | Q3 (rounded down) of officers with 2+ grants | 38 considered, median 2, Q3 3.75 → ≥ 3 grants → 18 officers (48% of matched grants) |
+| `upper_percentile` (default, 0.90) | top 10% of officers with 2+ grants (rounded down) | 38 considered, median 2, P90 6.3 → ≥ 6 grants → 7 officers |
+| `upper_quartile` (= 0.75) | top 25% of officers with 2+ grants | Q3 3.75 → ≥ 3 → 18 |
 | `knee` | officers above the elbow of the ranked counts | ≥ 3 → 18 |
 | `above_median` | more matched grants than the median | ≥ 2 → 38 |
 | `min_projects` + `value: N` | at least N | N = 5 → 9 |
@@ -200,8 +206,12 @@ summarize:
     host: http://localhost
     port: 11434
     model: llama3.1:8b
-    num_ctx: 32768          # context window (tokens)
-  max_chars_per_call: 60000 # larger portfolios are read in parts, then combined
+    think: false              # reasoning output off (qwen3 etc.): ~2x faster digests
+    num_ctx: 32768            # context for the portfolio synthesis
+    num_ctx_digest: 8192      # smaller context for per-grant digests
+    num_predict_digest: 1536  # cap on tokens per grant digest
+  max_chars_per_call: 60000   # larger portfolios are read in parts, then combined
+  parallel_requests: 1        # grant digests sent to Ollama at once (see "Speed")
 ```
 
 **`active_only`** applies to every search. **`complete_grants`**: after each search,
@@ -275,6 +285,39 @@ For each portfolio the local model:
 Every claim must cite grant numbers; any cited number that isn't in the portfolio is
 flagged at the top of the report. The prompts are plain text in `workflow/prompts/` —
 edit them, or point `summarize.prompts` at your own.
+
+### Speed
+
+The per-grant digests are where the time goes (one model call per grant). On the
+server (2× V100S-32GB, `qwen3.8:27b`), measured on a real grant:
+
+| Setting | Seconds per grant digest |
+|---|---|
+| thinking on (model default) | 29.0 |
+| `think: false` (sent at the top level of the request) | **13.5** |
+| `options.chat_template_kwargs.enable_thinking: false` | 29.2 (no effect on that Ollama build) |
+| context 128k / 32k / 8k (realistic prompt) | 14.5 / 14.3 / 8.5 |
+
+So the defaults are `think: false`, `num_ctx_digest: 8192` (raised automatically for very
+long grants, never above `num_ctx`) and `num_predict_digest: 1536` (stops runaway
+replies; the slowest digests on the first run took 166–274 s). If a model rejects the
+`think` setting, the pipeline logs it once and carries on without it; `think: null`
+never sends it.
+
+`parallel_requests` sends several digests to Ollama at once. Raise it to 2–4 **and**
+start Ollama with the same `OLLAMA_NUM_PARALLEL` (e.g.
+`OLLAMA_NUM_PARALLEL=3 ollama serve`); each slot needs its own context memory, which is
+another reason to keep `num_ctx_digest` small.
+
+Each summary records its timing (seconds per digest: median / p90 / max, how many came
+from the cache, synthesis time) in the log, the `.json` (`summary.timing`) and a
+**Run:** line at the top of the `.md`, so settings can be compared run to run.
+
+Speed settings (`think`, `num_ctx_digest`, `num_predict_digest`, `parallel_requests`,
+host/port/timeout) are not part of the digest cache key and do not make Snakemake redo
+finished summaries. After changing them, add `--forcerun summarize_portfolio` to redo
+the summaries; cached grant digests are reused. Changing the model, temperature, seed or
+a prompt does re-digest.
 
 Model choice matters. The summaries use whatever `summarize.ollama.model` names (the
 template's default is `llama3.1:8b`); run `nih-reporter models` to see what is installed.

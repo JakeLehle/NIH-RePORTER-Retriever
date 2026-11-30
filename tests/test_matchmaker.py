@@ -9,7 +9,7 @@ import pytest
 
 from nih_reporter import matchmaker
 from nih_reporter.matchmaker import (MatchmakerClient, MatchmakerError, knee_count, select_officers,
-                                     upper_quartile_threshold)
+                                     upper_percentile_threshold, upper_quartile_threshold)
 from nih_reporter.queries import build_queries
 
 DATA = Path(__file__).parent / "data"
@@ -31,8 +31,32 @@ def test_upper_quartile_live_distribution():
     t, info = upper_quartile_threshold(LIVE)
     assert info["n_considered"] == 38 and info["median"] == 2 and info["q3"] == 3.75
     assert t == 3 and sum(c >= t for c in LIVE) == 18
-    t2, why = select_officers(LIVE)  # upper_quartile is the default
+    t2, why = select_officers(LIVE, "upper_quartile")
     assert t2 == 3 and "rounded down to 3" in why
+
+
+# Current counts per officer from the server run (HPV/HNSCC aims): 109 officers,
+# 43 with 2+ similar active grants. The officers chosen by hand there were the 7 with >= 4.
+SERVER = [18, 7, 5, 5, 4, 4, 4] + [3] * 15 + [2] * 21 + [1] * 66
+
+
+def test_upper_percentile_default_top_10_percent():
+    t, why = select_officers(SERVER)  # upper_percentile at 0.90 is the default
+    assert t == 4 and sum(c >= t for c in SERVER) == 7
+    assert "top 10%" in why and "rounded down to 4" in why
+    # 0.75 reproduces the old upper_quartile result (22 officers: too broad)
+    assert select_officers(SERVER, "upper_percentile", 0.75)[0] == 3
+    assert select_officers(SERVER, "upper_quartile")[0] == 3
+    assert sum(c >= 3 for c in SERVER) == 22
+
+
+def test_upper_percentile_interpolates_and_rounds_down():
+    # inclusive percentiles of [2..9]: P90 = 8.3 -> 8, P87.5 = 8.125 -> 8, P50 = 5.5 -> 5
+    for pct, value, t in [(0.90, 8.3, 8), (0.875, 8.125, 8), (0.50, 5.5, 5)]:
+        got_t, info = upper_percentile_threshold([1, 2, 3, 4, 5, 6, 7, 8, 9], 2, pct)
+        assert info["cutoff_value"] == pytest.approx(value) and got_t == t
+    with pytest.raises(ValueError):
+        upper_percentile_threshold([2, 3], 2, 90)
 
 
 def test_upper_quartile_rounds_down_and_guards():
@@ -50,6 +74,7 @@ def test_upper_quartile_rounds_down_and_guards():
 
 @pytest.mark.parametrize("method,value,expected_t,expected_n", [
     ("upper_quartile", None, 4, 26),  # website counts: 77 officers with 2+, Q3 = 4
+    ("upper_percentile", None, 7, 9),   # P90 of those 77 officers = 7 -> keep >= 7
     ("knee", None, 4, 26),
     ("above_median", None, 3, 38),
     ("min_projects", 5, 5, 18),
@@ -166,7 +191,7 @@ def test_run_matchmaker_website_counts(tmp_path, monkeypatch):
     stats = matchmaker.run_matchmaker("text", tmp_path, client=client, api_client=FakeAPI(),
                                       count_source="matchmaker")
     # duplicate Matchmaker rows (e.g. 'CHADWICK, LISA' / 'CHADWICK, LISA ') are merged
-    assert stats["threshold"] == upper_quartile_threshold(
+    assert stats["threshold"] == upper_percentile_threshold(
         pd.read_csv(tmp_path / "program_officers_all.tsv", sep="\t")["matchmaker_count"].tolist())[0]
     assert (tmp_path / "aims_extracted.txt").read_text() == "text\n"
     ranked = pd.read_csv(tmp_path / "program_officers_all.tsv", sep="\t")

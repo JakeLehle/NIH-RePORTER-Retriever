@@ -56,6 +56,19 @@ MM_DIR = OUT / "matchmaker"
 SUMMARIZE_CFG = config.get("summarize") or {}
 SUMMARIZE = bool(SUMMARIZE_CFG.get("enabled", False))
 
+# Speed-only settings: changing them does not make Snakemake redo finished summaries
+# (and they are not part of the digest cache key either).
+_SPEED_KEYS = {"parallel_requests"}
+_SPEED_OLLAMA_KEYS = {"host", "port", "timeout_seconds", "keep_alive", "think",
+                      "num_ctx_digest", "num_predict_digest"}
+
+
+def summarize_content_cfg():
+    cfg = {k: v for k, v in SUMMARIZE_CFG.items() if k not in _SPEED_KEYS}
+    cfg["ollama"] = {k: v for k, v in (SUMMARIZE_CFG.get("ollama") or {}).items()
+                     if k not in _SPEED_OLLAMA_KEYS}
+    return json.dumps(cfg, sort_keys=True)
+
 # Searches from the input tables are known now; with Matchmaker on, the selected
 # officers are added once the matchmaker checkpoint has run.
 TABLE_SPECS = build_queries(INPUTS, FILTERS, base_dir=".", allow_empty=MATCHMAKER)
@@ -174,7 +187,7 @@ checkpoint matchmaker:
             matchmaker.run_matchmaker(
                 read_document(input.aims), MM_DIR,
                 active_only=MM_CFG.get("active_only", FILTERS.get("active_only", True)),
-                method=sel.get("method", "upper_quartile"), value=sel.get("value"),
+                method=sel.get("method", "upper_percentile"), value=sel.get("value"),
                 min_projects=int(sel.get("min_projects", 2)), max_officers=sel.get("max_officers"),
                 group=MM_CFG.get("group") or "", count_source=sel.get("count_source", "current"))
         finally:
@@ -309,7 +322,9 @@ rule check_grant_files:
 # Takes the manifest as input, so it only runs once every grant file exists and
 # passed its checks. Per-grant digests are cached in summaries/cache/, so after
 # a data refresh only new or changed grants go back through the model.
-# Reruns when the summarize config (model, port, prompts, ...) changes.
+# Reruns when the summarize config changes (model, temperature, prompts, ...), but not
+# for speed-only settings (parallel_requests, think, num_ctx_digest, ...):
+# use --forcerun summarize_portfolio to redo summaries after changing those.
 rule summarize_portfolio:
     input:
         manifest=GRANT_MANIFEST,
@@ -318,7 +333,7 @@ rule summarize_portfolio:
         md=OUT / "summaries" / "{pid}.md",
         js=OUT / "summaries" / "{pid}.json",
     params:
-        cfg=json.dumps(SUMMARIZE_CFG, sort_keys=True),
+        cfg=summarize_content_cfg(),
     log:
         OUT / "logs" / "summarize" / "{pid}.log",
     resources:
