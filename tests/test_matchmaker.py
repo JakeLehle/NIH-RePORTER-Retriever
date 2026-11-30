@@ -8,7 +8,8 @@ import pandas as pd
 import pytest
 
 from nih_reporter import matchmaker
-from nih_reporter.matchmaker import MatchmakerClient, MatchmakerError, knee_count, select_officers
+from nih_reporter.matchmaker import (MatchmakerClient, MatchmakerError, knee_count, select_officers,
+                                     upper_quartile_threshold)
 from nih_reporter.queries import build_queries
 
 DATA = Path(__file__).parent / "data"
@@ -20,7 +21,35 @@ def test_real_distribution_shape():
     assert len(COUNTS) == 150 and sorted(COUNTS)[75] == 2 and COUNTS.count(1) == 73
 
 
+# Current (actively funded) counts per officer from the live test in the README:
+# 111 officers, 73 with one similar grant.
+LIVE = [21, 13, 8, 7, 6, 6, 6, 5, 5, 4] + [3] * 8 + [2] * 20 + [1] * 73
+
+
+def test_upper_quartile_live_distribution():
+    # singletons dropped -> 38 officers, median 2, Q3 3.75 -> rounded down to 3
+    t, info = upper_quartile_threshold(LIVE)
+    assert info["n_considered"] == 38 and info["median"] == 2 and info["q3"] == 3.75
+    assert t == 3 and sum(c >= t for c in LIVE) == 18
+    t2, why = select_officers(LIVE)  # upper_quartile is the default
+    assert t2 == 3 and "rounded down to 3" in why
+
+
+def test_upper_quartile_rounds_down_and_guards():
+    # Q3 of [2,3,4,5,6,7,8,9] = 7.25 -> 7 (rounded down, never up)
+    t, info = upper_quartile_threshold([1, 1, 2, 3, 4, 5, 6, 7, 8, 9])
+    assert info["q3"] == 7.25 and t == 7
+    # with min_projects=1 the median can be 1 -> threshold raised to 2
+    t, info = upper_quartile_threshold([1, 1, 1, 1, 1, 1, 2], min_projects=1)
+    assert info["median"] == 1 and t == 2 and info["median_guard"]
+    # nobody with 2+ grants -> nobody selected
+    t, info = upper_quartile_threshold([1, 1, 1])
+    assert t == 2 and info["q3"] is None
+    assert upper_quartile_threshold([5])[0] == 5
+
+
 @pytest.mark.parametrize("method,value,expected_t,expected_n", [
+    ("upper_quartile", None, 4, 26),  # website counts: 77 officers with 2+, Q3 = 4
     ("knee", None, 4, 26),
     ("above_median", None, 3, 38),
     ("min_projects", 5, 5, 18),
@@ -137,6 +166,9 @@ def test_run_matchmaker_website_counts(tmp_path, monkeypatch):
     stats = matchmaker.run_matchmaker("text", tmp_path, client=client, api_client=FakeAPI(),
                                       count_source="matchmaker")
     # duplicate Matchmaker rows (e.g. 'CHADWICK, LISA' / 'CHADWICK, LISA ') are merged
+    assert stats["threshold"] == upper_quartile_threshold(
+        pd.read_csv(tmp_path / "program_officers_all.tsv", sep="\t")["matchmaker_count"].tolist())[0]
+    assert (tmp_path / "aims_extracted.txt").read_text() == "text\n"
     ranked = pd.read_csv(tmp_path / "program_officers_all.tsv", sep="\t")
     assert len(ranked) == 136 and ranked["name"].is_unique
     assert ranked.loc[ranked["name"] == "Courtney Rose Pinard", "matchmaker_count"].item() == sum(

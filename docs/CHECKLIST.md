@@ -1,6 +1,6 @@
 # NIH RePORTER Retriever — checklist
 
-Last updated 2026-11-30, after the first full run on the home server
+Last updated 2026-11-30 (Matchmaker input + cutoff update), after the first full run on the home server
 (1× V100-32GB, `llama3.1:8b` via Ollama, config `config/config.yaml`, Matchmaker off).
 
 ## Done and verified on the server
@@ -44,6 +44,9 @@ Last updated 2026-11-30, after the first full run on the home server
    (digests are cached afterwards). Fine overnight, slow for iterating.
 4. Correction to the run report: Matchmaker is not dead code. It is switched off in
    `config/config.yaml` (`enabled: false`) and was not exercised in this run.
+5. **Why the 8B model was used:** `llama3.1:8b` is the default in `config/config.yaml`;
+   the summary step uses whatever `summarize.ollama.model` names, not the agent's choice.
+   Set your qwen model there (`nih-reporter models` lists what is installed).
 
 ## To do
 
@@ -56,13 +59,31 @@ Last updated 2026-11-30, after the first full run on the home server
   - [ ] auto-repair near-misses that match exactly one portfolio grant on IC + serial
         (`U01HG012076` → `UM1HG012076`) and record each repair in the JSON;
   - [ ] optional `summarize.fail_on_bad_citations: true` to fail the job instead of warning.
-- [ ] **Compare models** on the same portfolio (8B vs 14B–70B): quality vs time. Pick a default.
+- [ ] **Compare models** on the same portfolio (8B vs your qwen models / 14B–70B):
+      quality vs time. Pick a default.
 - [ ] Tune prompts from the grading (e.g. require evidence lines per gap; ask for
       mechanism and model-system breakdowns; ban generic statements).
 
 ### Next: the goal, which is positioning your aims
-- [ ] **Run Matchmaker with your real aims** and settle the cutoff (`knee` vs `top_n` vs
-      `max_officers`).
+
+Matchmaker input + cutoff (done in code 2026-11-30, test on the server):
+- [x] Aims input as **.txt, .docx or .pdf** (`documents.py`): Word tables included,
+      line-break hyphenation rejoined, page numbers dropped; the exact text sent is
+      saved to `matchmaker/aims_extracted.txt`; clear errors for `.doc`, scanned PDFs and
+      text over 15,000 characters.
+- [x] New default cutoff **`upper_quartile`** (option B): drop officers with fewer than
+      2 actively funded similar grants, take Q3 of the rest, **round down**, keep officers
+      ≥ that (median of the rest is always > 1; raised to 2 otherwise). Live test:
+      38 considered, median 2, Q3 3.75 → ≥ 3 → 18 of 111 officers.
+- [x] `nih-reporter models`: installed Ollama models and the one the config uses; the
+      model name is logged at the start of each summary.
+- [ ] **On the server:** `nih-reporter matchmaker <your_aims>.docx|.pdf`, check
+      `aims_extracted.txt` and `selection.md`, then `matchmaker.enabled: true` and
+      `nih-reporter run config/config.yaml --retrieve-only`.
+- [ ] Set `summarize.ollama.model` to a qwen model and rerun the summaries for the
+      selected officers (compare with the 8B output).
+
+Then:
 - [ ] **Aims-aware analysis**: a rule that takes your aims text and each officer's
       summary and digests, and writes: closest funded grants (overlap risk), how your work
       differs, which gaps it fills, and fit per aim.
@@ -73,6 +94,8 @@ Last updated 2026-11-30, after the first full run on the home server
       make it the default) with one landscape summary.
 
 ### Later: speed and upkeep
+- [ ] Decide if the long summary time is worth it once quality is graded (≈1 call/min;
+      ~15 h for 18 officers on the first run, cached afterwards).
 - [ ] Parallel digests: run several Ollama requests at once (`OLLAMA_NUM_PARALLEL` +
       a `summarize.parallel_requests` setting).
 - [ ] Shorter digest prompt / smaller digest model, with a larger model for synthesis only.
@@ -82,6 +105,7 @@ Last updated 2026-11-30, after the first full run on the home server
 - [ ] Optional: export summaries to Word/PDF for sharing.
 
 ## Open decisions
+- [x] Matchmaker cutoff rule: upper quartile, singletons dropped first, rounded down (option B).
 - [ ] Default cap on Matchmaker officers (`max_officers`, e.g. 10)?
 - [ ] Group Matchmaker-selected officers into one combined portfolio by default?
 - [ ] Default model for summaries once the comparison is done.

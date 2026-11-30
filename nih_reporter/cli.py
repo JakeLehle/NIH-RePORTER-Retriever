@@ -5,7 +5,8 @@
     nih-reporter run my_project/config.yaml --retrieve-only   # Phase 1 only (no LLM)
     nih-reporter search --po "Michael Pazin"      # quick one-off lookup, no Snakemake
     nih-reporter search --po-file my_pos.tsv      # same, for a table of officers
-    nih-reporter matchmaker specific_aims.txt     # find officers for your aims text
+    nih-reporter matchmaker specific_aims.docx    # find officers for your aims (.txt/.docx/.pdf)
+    nih-reporter models                           # Ollama models installed / used by the config
     nih-reporter summarize results/grants/po_pazin_michael.json --model llama3.1:8b
 """
 
@@ -120,15 +121,19 @@ def search(po_names, po_files, opps, texts, include_inactive, out_dir):
                f"{out / 'grants'}. Database: {out / 'database'}, reports: {out / 'reports'}")
 
 
-@main.command("matchmaker", help="Send your Specific Aims (a text file) to RePORTER Matchmaker, rank the "
-                                 "program officers by matched projects and select those above a cutoff. "
-                                 "Writes program_officers.tsv (selected) + selection.md to --out-dir.")
+@main.command("matchmaker", help="Send your Specific Aims (.txt, .docx or .pdf) to RePORTER Matchmaker, "
+                                 "rank the program officers by actively funded similar grants and select "
+                                 "those above a cutoff. Writes program_officers.tsv (selected), selection.md "
+                                 "and aims_extracted.txt to --out-dir.")
 @click.argument("aims_file", type=click.Path(exists=True, dir_okay=False))
-@click.option("--method", type=click.Choice(["knee", "above_median", "min_projects", "top_n", "coverage"]),
-              default="knee", show_default=True, help="How to choose the cutoff.")
+@click.option("--method", type=click.Choice(["upper_quartile", "knee", "above_median", "min_projects", "top_n",
+                                             "coverage"]),
+              default="upper_quartile", show_default=True,
+              help="How to choose the cutoff. upper_quartile: drop officers below --min-projects, keep those "
+                   "at or above the 75th percentile of the rest (rounded down).")
 @click.option("--value", type=float, help="N for min_projects / top_n, fraction for coverage (e.g. 0.5).")
 @click.option("--min-projects", type=int, default=2, show_default=True,
-              help="Floor for every method (2 drops officers with a single matching project).")
+              help="Officers below this are dropped first (2 = drop officers with a single matching grant).")
 @click.option("--max-officers", type=int, help="Optional hard cap on selected officers.")
 @click.option("--include-inactive", is_flag=True, help="Match against all projects, not only active ones.")
 @click.option("--count-source", type=click.Choice(["current", "matchmaker"]), default="current", show_default=True,
@@ -138,19 +143,29 @@ def search(po_names, po_files, opps, texts, include_inactive, out_dir):
 @click.option("--out-dir", default="results_matchmaker", show_default=True)
 def matchmaker_cmd(aims_file, method, value, min_projects, max_officers, include_inactive, count_source,
                    group, out_dir):
-    from .matchmaker import run_matchmaker
+    from .documents import DocumentError, read_document
+    from .matchmaker import MatchmakerError, run_matchmaker
 
-    stats = run_matchmaker(Path(aims_file).read_text(encoding="utf-8"), out_dir,
+    try:
+        text = read_document(aims_file)
+    except DocumentError as err:
+        raise click.ClickException(str(err))
+    click.echo(f"Read {len(' '.join(text.split())):,} characters from {aims_file}")
+    try:
+        stats = run_matchmaker(text, out_dir,
                            active_only=not include_inactive, method=method, value=value,
-                           min_projects=min_projects, max_officers=max_officers, group=group,
-                           count_source=count_source)
+                               min_projects=min_projects, max_officers=max_officers, group=group,
+                               count_source=count_source)
+    except MatchmakerError as err:
+        raise click.ClickException(str(err))
     out = Path(out_dir)
     click.echo(f"{stats['n_officers']} officers; selected {stats['n_selected']} with >= "
                f"{stats['threshold']} matched grants ({stats['reason']}).")
     if stats["stale_matchmaker_officers"]:
         click.echo(f"{len(stats['stale_matchmaker_officers'])} officers Matchmaker credits manage none of the "
                    "similar grants today (ended or reassigned) - see selection.md.")
-    click.echo(f"Review {out / 'selection.md'}; selected list: {out / 'program_officers.tsv'}")
+    click.echo(f"Review {out / 'selection.md'} (and {out / 'aims_extracted.txt'}); "
+               f"selected list: {out / 'program_officers.tsv'}")
     click.echo(f"Next: nih-reporter search --po-file {out / 'program_officers.tsv'}   "
                f"(or list that file under inputs.program_officers in a config)")
 
@@ -184,6 +199,42 @@ def summarize_cmd(grant_file, config_yaml, model, host, port, num_ctx, out_dir):
     summarize_portfolio(grant_path, out / f"{grant_path.stem}.json", out / f"{grant_path.stem}.md", cfg,
                         cache_dir=out / "cache", manifest=manifest if manifest.exists() else None)
     click.echo(f"Wrote {out / (grant_path.stem + '.md')}")
+
+
+@main.command("models", help="List the models installed in Ollama and show which one the config will use.")
+@click.option("--config", "config_yaml", type=click.Path(exists=True, dir_okay=False),
+              default="config/config.yaml", show_default=True)
+@click.option("--host", help="Override summarize.ollama.host")
+@click.option("--port", type=int, help="Override summarize.ollama.port")
+def models_cmd(config_yaml, host, port):
+    import requests
+
+    cfg = (yaml.safe_load(Path(config_yaml).read_text()) or {}).get("summarize") or {} if Path(config_yaml).exists() else {}
+    ollama = cfg.get("ollama") or {}
+    host = (host or ollama.get("host") or "http://localhost").rstrip("/")
+    if not host.startswith("http"):
+        host = f"http://{host}"
+    port = port or ollama.get("port") or 11434
+    configured = ollama.get("model")
+    url = f"{host}:{port}/api/tags"
+    try:
+        resp = requests.get(url, timeout=10)
+        resp.raise_for_status()
+    except requests.RequestException as err:
+        raise click.ClickException(f"Cannot reach Ollama at {host}:{port} ({err}). Is `ollama serve` running?")
+    found = resp.json().get("models", [])
+    click.echo(f"Ollama at {host}:{port} - {len(found)} model(s):")
+    names = set()
+    for m in sorted(found, key=lambda m: m.get("name", "")):
+        name = m.get("name", "")
+        names.add(name)
+        d = m.get("details") or {}
+        size = f"{m.get('size', 0) / 1e9:.1f} GB" if m.get("size") else ""
+        mark = "  <- used by config" if configured in (name, name.removesuffix(":latest")) else ""
+        click.echo(f"  {name:<32} {d.get('parameter_size', ''):>8} {d.get('quantization_level', ''):>8} {size:>9}{mark}")
+    click.echo(f"Config ({config_yaml}): summarize.ollama.model = {configured}")
+    if configured and not ({configured, f"{configured}:latest"} & names):
+        click.echo(f"  ! '{configured}' is not installed: run `ollama pull {configured}` or change the config.")
 
 
 @main.command("list-queries", help="Show the queries a config resolves to, without calling the API.")

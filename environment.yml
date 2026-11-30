@@ -9,6 +9,8 @@ dependencies:
   - requests
   - pyyaml
   - click
+  - pypdf
+  - python-docx
   - pytest
   - pip
   - pip:

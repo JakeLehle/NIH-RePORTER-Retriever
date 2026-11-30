@@ -22,7 +22,7 @@ inputs:
 #   nih-reporter matchmaker config/specific_aims.txt
 matchmaker:
   enabled: false
-  aims_file: config/specific_aims.txt   # plain text, up to 15,000 characters
+  aims_file: config/specific_aims.txt   # .txt, .docx or .pdf; up to 15,000 characters of text
   active_only: true                     # match against currently funded projects only
   group: ""                             # optional group label for the selected POs
   selection:
@@ -30,14 +30,17 @@ matchmaker:
     #              Matchmaker's own PO counts can be out of date after portfolio reassignments)
     # matchmaker - use the counts shown on the Matchmaker website
     count_source: current
-    # knee         - officers above the "elbow" of the ranked counts (default)
-    # above_median - officers with more matched projects than the median
-    # min_projects - officers with >= value matched projects
-    # top_n        - the value top-ranked officers (ties kept)
-    # coverage     - fewest top officers covering >= value (e.g. 0.5) of matched projects
-    method: knee
+    # upper_quartile - (default) drop officers with fewer than min_projects matched grants,
+    #                  then keep those at or above the 75th percentile (Q3) of the rest,
+    #                  Q3 rounded down. e.g. counts 2..21 -> median 2, Q3 3.75 -> keep >= 3
+    # knee           - officers above the "elbow" of the ranked counts
+    # above_median   - officers with more matched grants than the median
+    # min_projects   - officers with >= value matched grants
+    # top_n          - the value top-ranked officers (ties kept)
+    # coverage       - fewest top officers covering >= value (e.g. 0.5) of matched grants
+    method: upper_quartile
     value: null
-    min_projects: 2        # floor for every method: drops officers with a single match
+    min_projects: 2        # officers below this are dropped first (2 = drop single-grant officers)
     max_officers: null     # optional hard cap
 
 # Filters applied to EVERY search.
@@ -67,6 +70,7 @@ api:
 
 # Phase 2: summarise each grant file with a local LLM served by Ollama.
 # Install Ollama (https://ollama.com), then:  ollama pull <model>  and  ollama serve
+# `nih-reporter models` lists the models installed in Ollama and which one is used here.
 summarize:
   enabled: true
   ollama:

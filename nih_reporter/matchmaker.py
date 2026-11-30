@@ -26,6 +26,9 @@ Selecting officers
 The counts are long-tailed (most POs manage one matching grant), so we keep
 only the POs above a cutoff:
 
+  upper_quartile  (default) drop officers below min_projects (default 2), take
+                the 75th percentile (Q3) of the remaining counts, round it down,
+                and keep officers at or above it
   knee          the "elbow" of the ranked counts: the point where counts stop
                 dropping fast (Kneedle-style maximum distance below the chord)
   above_median  counts strictly above the median count
@@ -34,7 +37,7 @@ only the POs above a cutoff:
   coverage      the fewest top POs that together manage >= value (e.g. 0.5)
                 of all matched projects
 
-``min_projects`` (default 2) is a floor applied on top of every method, and
+For the other methods ``min_projects`` (default 2) is a floor applied on top, and
 ``max_officers`` an optional cap. POs tied at the cutoff are always kept together.
 """
 
@@ -59,7 +62,7 @@ log = logging.getLogger(__name__)
 
 BASE = "https://reporter.nih.gov/services/MatchMaker"
 MAX_TEXT_CHARS = 15_000
-METHODS = ("knee", "above_median", "min_projects", "top_n", "coverage")
+METHODS = ("upper_quartile", "knee", "above_median", "min_projects", "top_n", "coverage")
 
 _lock = threading.Lock()
 _last = 0.0
@@ -170,7 +173,34 @@ def knee_count(counts: list[int]) -> int:
     return c[best_i]
 
 
-def select_officers(counts: list[int], method: str = "knee", value: float | None = None,
+def upper_quartile_threshold(counts: list[int], min_projects: int = 2) -> tuple[int, dict[str, Any]]:
+    """Threshold for the default 'upper_quartile' rule.
+
+    1. Drop officers with fewer than ``min_projects`` matched grants (default 2,
+       i.e. officers with a single matching grant).
+    2. Take the median and the 75th percentile (Q3, linear interpolation) of the
+       remaining counts.
+    3. Threshold = Q3 rounded down; keep officers at or above it.
+    The median of the remaining counts must be > 1; if it is not (only possible
+    with min_projects < 2), the threshold is raised to 2.
+    """
+    import math
+
+    kept = sorted(int(c) for c in counts if c >= min_projects)
+    info: dict[str, Any] = {"n_considered": len(kept), "median": None, "q3": None}
+    if not kept:
+        return max(min_projects, 2), info
+    median = statistics.median(kept)
+    q3 = statistics.quantiles(kept, n=4, method="inclusive")[2] if len(kept) > 1 else float(kept[0])
+    t = math.floor(q3)
+    info.update(median=median, q3=q3)
+    if median <= 1:
+        t = max(t, 2)
+        info["median_guard"] = True
+    return max(t, 1), info
+
+
+def select_officers(counts: list[int], method: str = "upper_quartile", value: float | None = None,
                     min_projects: int = 2, max_officers: int | None = None) -> tuple[int, str]:
     """Return (threshold count, explanation). Officers with count >= threshold are kept."""
     if method not in METHODS:
@@ -178,7 +208,16 @@ def select_officers(counts: list[int], method: str = "knee", value: float | None
     c = sorted((int(x) for x in counts), reverse=True)
     if not c:
         return 1, "no program officers returned"
-    if method == "knee":
+    if method == "upper_quartile":
+        t, info = upper_quartile_threshold(c, min_projects)
+        if info["q3"] is None:
+            why = f"no officers with {min_projects}+ matched grants"
+        else:
+            why = (f"upper quartile of the {info['n_considered']} officers with {min_projects}+ matched "
+                   f"grants: median {info['median']:g}, Q3 {info['q3']:g}, rounded down to {t}")
+            if info.get("median_guard"):
+                why += " (median not above 1, so raised to 2)"
+    elif method == "knee":
         t, why = knee_count(c), "knee of the ranked counts"
     elif method == "above_median":
         med = statistics.median(c)
@@ -255,7 +294,7 @@ def current_officers(core_nums: list[str], active_only: bool = True, api_client=
 
 
 def run_matchmaker(text: str, out_dir: str | Path, active_only: bool = True,
-                   method: str = "knee", value: float | None = None, min_projects: int = 2,
+                   method: str = "upper_quartile", value: float | None = None, min_projects: int = 2,
                    max_officers: int | None = None, group: str = "",
                    count_source: str = "current",
                    client: MatchmakerClient | None = None, api_client=None) -> dict[str, Any]:
@@ -276,15 +315,19 @@ def run_matchmaker(text: str, out_dir: str | Path, active_only: bool = True,
     """
     if count_source not in ("current", "matchmaker"):
         raise ValueError("count_source must be 'current' or 'matchmaker'")
+    readable = text.strip()
     text = " ".join(text.split())
     if not text:
         raise MatchmakerError("The Matchmaker text is empty.")
     if len(text) > MAX_TEXT_CHARS:
         raise MatchmakerError(f"Matchmaker accepts up to {MAX_TEXT_CHARS:,} characters; the text has "
-                              f"{len(text):,}. Trim it (e.g. aims page without references).")
+                              f"{len(text):,} ({len(text) - MAX_TEXT_CHARS:,} too many). Trim it, e.g. "
+                              "keep only the aims page, without references or headers.")
     client = client or MatchmakerClient()
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
+    # exactly what is sent to Matchmaker, for review
+    (out / "aims_extracted.txt").write_text(readable + "\n", encoding="utf-8")
 
     log.info("Matchmaker: %d characters of text, active_only=%s", len(text), active_only)
     pos = client.program_officers(text, active_only)
