@@ -1,0 +1,87 @@
+# NIH RePORTER Retriever — checklist
+
+Last updated 2026-11-30, after the first full run on the home server
+(1× V100-32GB, `llama3.1:8b` via Ollama, config `config/config.yaml`, Matchmaker off).
+
+## Done and verified on the server
+
+- [x] Environment: conda env builds, package installs editable, `pytest` 31/31.
+- [x] Ollama: `llama3.1:8b` pulled and reachable; one 900 s read timeout recovered by retry.
+- [x] Retrieval (Phase 1): 4 searches (1 program officer, 2 RFAs, 1 text search) plus the
+      IGVF group roll-up → 5 grant files, 117 grant entries, `manifest.json` status `ok`,
+      no check errors or warnings.
+- [x] Full grant records: the RFA searches picked up later supplements and continuations via the
+      core-number lookup (raw record counts above the grant counts).
+- [x] Database + reports: SQLite, TSVs, `portfolio.jsonl`, `program_officer_summary.tsv`.
+- [x] Summaries (Phase 2): 5/5 written, each with all 5 sections + an appendix row per grant.
+- [x] Citation check: 4/5 summaries clean; it correctly flagged 2 invented grant numbers in
+      `group_igvf` (see findings).
+- [x] Whole workflow: 26/26 Snakemake jobs, exit 0, ≈2 h 36 min wall time.
+- [x] Throughput baseline: ≈1 LLM call per minute (57-grant portfolio ≈ 58 min:
+      57 digests + 2 partial + 1 final synthesis).
+
+## Built but not yet run on the server
+
+- [ ] **Matchmaker route**: `nih-reporter matchmaker <aims.txt>` preview, then
+      `matchmaker.enabled: true` full run with real Specific Aims. Needs outbound
+      access to `reporter.nih.gov`. Check `results/matchmaker/selection.md`.
+- [ ] `nih-reporter search --po-file <file>` with your own list of program officers.
+- [ ] `nih-reporter run --refresh` (re-pull) and a rerun with nothing changed (expect
+      "Nothing to be done", and cached digests reused).
+- [ ] A larger model (e.g. `qwen2.5:14b`, `gemma3:27b`, `llama3.3:70b` on 32 GB with
+      quantisation) on one portfolio, to compare against the 8B summaries.
+
+## Findings from the first run
+
+1. **Invented grant numbers (8B model).** `group_igvf.md` cites `U01HG012076` and
+   `U01HG012077`. Neither exists in RePORTER; the real grants are `UM1HG012076` /
+   `UM1HG012077` (RFA-HG-20-045). The model changed the activity code. The check caught it
+   and the report shows a warning at the top. The appendix table is built from the grant file,
+   not by the model, so it lists only the real `UM1` numbers.
+2. **The quality of the summaries has not been reviewed yet.** Structure and citations were
+   validated; whether the themes, approaches and gaps are *right and useful* has not.
+3. **Speed.** At ~1 call/min, 18 officers × ~50 grants ≈ 15 h on the first run
+   (digests are cached afterwards). Fine overnight, slow for iterating.
+4. Correction to the run report: Matchmaker is not dead code. It is switched off in
+   `config/config.yaml` (`enabled: false`) and was not exercised in this run.
+
+## To do
+
+### Now: trust and quality
+- [ ] **Read and grade 2 summaries by hand** (Pazin + one RFA): are themes/gaps accurate,
+      specific, and useful? Note what is generic or wrong. This decides the prompt and
+      model work below.
+- [ ] **Harden citations**:
+  - [ ] put the list of valid grant numbers in the synthesis prompt ("cite only these");
+  - [ ] auto-repair near-misses that match exactly one portfolio grant on IC + serial
+        (`U01HG012076` → `UM1HG012076`) and record each repair in the JSON;
+  - [ ] optional `summarize.fail_on_bad_citations: true` to fail the job instead of warning.
+- [ ] **Compare models** on the same portfolio (8B vs 14B–70B): quality vs time. Pick a default.
+- [ ] Tune prompts from the grading (e.g. require evidence lines per gap; ask for
+      mechanism and model-system breakdowns; ban generic statements).
+
+### Next: the goal, which is positioning your aims
+- [ ] **Run Matchmaker with your real aims** and settle the cutoff (`knee` vs `top_n` vs
+      `max_officers`).
+- [ ] **Aims-aware analysis**: a rule that takes your aims text and each officer's
+      summary and digests, and writes: closest funded grants (overlap risk), how your work
+      differs, which gaps it fills, and fit per aim.
+- [ ] **Cross-officer comparison report**: one page ranking the selected officers by
+      fit to your aims, with each officer's main themes, mechanisms (R01/U01/R21…), dollars,
+      grants ending soon, and contact email (from Matchmaker).
+- [ ] Combined portfolio of all Matchmaker-selected officers (set `matchmaker.group`, or
+      make it the default) with one landscape summary.
+
+### Later: speed and upkeep
+- [ ] Parallel digests: run several Ollama requests at once (`OLLAMA_NUM_PARALLEL` +
+      a `summarize.parallel_requests` setting).
+- [ ] Shorter digest prompt / smaller digest model, with a larger model for synthesis only.
+- [ ] Scheduled refresh (e.g. monthly) and a "what changed" report: new awards, ended
+      grants, PO reassignments since the last run.
+- [ ] Specific Aims draft generator for a chosen gap (the original stage 4).
+- [ ] Optional: export summaries to Word/PDF for sharing.
+
+## Open decisions
+- [ ] Default cap on Matchmaker officers (`max_officers`, e.g. 10)?
+- [ ] Group Matchmaker-selected officers into one combined portfolio by default?
+- [ ] Default model for summaries once the comparison is done.
