@@ -1,7 +1,7 @@
 """NIH RePORTER Retriever - Snakemake workflow.
 
 Optional step 0 - Matchmaker (if matchmaker.enabled):
-    your Specific Aims text -> RePORTER Matchmaker -> program officers ranked by
+    your Specific Aims (.txt / .docx / .pdf) -> RePORTER Matchmaker -> program officers ranked by
     how many similar projects they manage -> keep those above a cutoff
     -> matchmaker/program_officers.tsv (added to any program_officers table)
 
@@ -31,6 +31,7 @@ sys.path.insert(0, str(REPO_ROOT))
 
 from nih_reporter.queries import QuerySpec, build_queries, groups_of
 from nih_reporter import pipeline, database, reports, landscape, summarize, matchmaker
+from nih_reporter.documents import read_document
 
 _pkg_log = logging.getLogger("nih_reporter")
 _pkg_log.setLevel(logging.INFO)
@@ -161,6 +162,7 @@ checkpoint matchmaker:
         ranked=MM_DIR / "program_officers_all.tsv",
         report=MM_DIR / "selection.md",
         raw=MM_DIR / "matchmaker.json",
+        text=MM_DIR / "aims_extracted.txt",
     params:
         cfg=json.dumps(MM_CFG, sort_keys=True),
     log:
@@ -170,9 +172,9 @@ checkpoint matchmaker:
         try:
             sel = MM_CFG.get("selection") or {}
             matchmaker.run_matchmaker(
-                Path(input.aims).read_text(encoding="utf-8"), MM_DIR,
+                read_document(input.aims), MM_DIR,
                 active_only=MM_CFG.get("active_only", FILTERS.get("active_only", True)),
-                method=sel.get("method", "knee"), value=sel.get("value"),
+                method=sel.get("method", "upper_quartile"), value=sel.get("value"),
                 min_projects=int(sel.get("min_projects", 2)), max_officers=sel.get("max_officers"),
                 group=MM_CFG.get("group") or "", count_source=sel.get("count_source", "current"))
         finally:

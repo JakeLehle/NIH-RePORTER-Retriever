@@ -255,6 +255,7 @@ def summarize_portfolio(grant_file: str | Path, out_json: str | Path, out_md: st
 
     ollama_cfg = cfg.get("ollama") or {}
     client = client or OllamaClient.from_config(ollama_cfg)
+    log.info("Summarising %s with model %s at %s", grant_file.name, client.model, client.base_url)
     client.check()
     prompts = load_prompts(cfg)
     doc = read_json(grant_file)

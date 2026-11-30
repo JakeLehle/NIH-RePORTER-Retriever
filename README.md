@@ -8,7 +8,7 @@ addressed, the approaches used, patterns, and where new work could fit.
 
 ## Intended workflow
 
-1. Give the pipeline your **Specific Aims text**. It sends it to
+1. Give the pipeline your **Specific Aims** (.txt, .docx or .pdf). It sends the text to
    [RePORTER Matchmaker](https://reporter.nih.gov/matchmaker), finds the program officers
    who manage the most similar *currently funded* grants, and keeps the ones above a
    cutoff (most officers manage only one similar grant, so they are dropped).
@@ -24,7 +24,7 @@ text search for its name, rolled up into one combined portfolio).
 
 | Phase | What it does | Needs |
 |---|---|---|
-| 0. Matchmaker (optional) | Aims text → similar grants → their current officers → ranked → cutoff → `matchmaker/program_officers.tsv` | Internet access to `reporter.nih.gov` |
+| 0. Matchmaker (optional) | Aims (.txt/.docx/.pdf) → similar grants → their current officers → ranked → cutoff → `matchmaker/program_officers.tsv` | Internet access to `reporter.nih.gov` |
 | 1. Retrieve | Input tables → RePORTER searches → complete grant records → one JSON grant file per search term (+ per group) → checked, listed in `grants/manifest.json` | Internet access to `api.reporter.nih.gov` |
 | 2. Summarise | `manifest.json` + each grant file → local LLM → `summaries/*.md` / `*.json` | [Ollama](https://ollama.com) running locally with a model pulled |
 
@@ -35,7 +35,8 @@ conda env create -f environment.yml     # or: pip install -e ".[test]"
 conda activate nih-reporter
 
 # For Phase 2 - install Ollama from https://ollama.com, then:
-ollama pull llama3.1:8b                  # or any model; set it in config.yaml
+ollama pull llama3.1:8b                  # or any model; set summarize.ollama.model in config.yaml
+nih-reporter models                      # installed models + the one the config will use
 ollama serve                             # if not already running as a service
 ```
 
@@ -96,15 +97,17 @@ Daniel A Gilchrist
 
 ### 4. From your Specific Aims via Matchmaker
 
-Matchmaker has no download button, so the pipeline asks it directly. Preview first:
+Matchmaker has no download button, so the pipeline asks it directly. Your aims can be
+a **.txt, .docx or .pdf** file. Preview first:
 
 ```bash
-nih-reporter matchmaker my_aims.txt                    # default: knee cutoff
-nih-reporter matchmaker my_aims.txt --method above_median
-nih-reporter matchmaker my_aims.txt --method top_n --value 10
+nih-reporter matchmaker my_aims.docx                   # default: upper_quartile cutoff
+nih-reporter matchmaker my_aims.pdf --method top_n --value 10
 ```
 
 This writes to `results_matchmaker/`:
+- `aims_extracted.txt` – the exact text sent to Matchmaker: check that it read your file
+  correctly;
 - `selection.md` – the count distribution, where the cutoff fell, and a ranked table:
   **check this first**;
 - `program_officers.tsv` – the selected officers, ready to use as input (route 3);
@@ -115,8 +118,8 @@ To make it part of a project run, set in `config.yaml`:
 ```yaml
 matchmaker:
   enabled: true
-  aims_file: my_aims.txt
-  selection: {method: knee, min_projects: 2, max_officers: null}
+  aims_file: my_aims.docx          # .txt, .docx or .pdf
+  selection: {method: upper_quartile, min_projects: 2, max_officers: null}
 ```
 The selected officers are then added to any `program_officers` table and the rest of the
 pipeline runs over all of them (a Snakemake checkpoint). Changing the aims file or the
@@ -132,13 +135,21 @@ the 500 similar projects were active, managed by 111 officers, 73 of whom had a 
 one; Matchmaker credited 32 officers with 2+ projects who held none of them as active
 grants. Use `count_source: matchmaker` to reproduce the website's numbers.
 
-**Choosing the cutoff** (`selection.method`). `min_projects` (default 2) is a floor for
-every method, `max_officers` an optional cap, and officers tied at the cutoff are kept
-together. With the test above (111 officers):
+**Choosing the cutoff** (`selection.method`). The default, `upper_quartile`:
+
+1. drop officers with fewer than `min_projects` actively funded similar grants
+   (default 2, i.e. drop officers with a single one);
+2. take the median and the 75th percentile (Q3) of the remaining counts;
+3. keep officers at or above Q3, **rounded down** (Q3 = 3.75 → keep ≥ 3).
+
+The median of the remaining counts is then always above 1 (if you set `min_projects: 1`
+and it is not, the threshold is raised to 2). `max_officers` is an optional cap, and
+officers tied at the cutoff are kept together. With the test above (111 officers):
 
 | Method | Keeps | Result in the test |
 |---|---|---|
-| `knee` (default) | officers above the elbow of the ranked counts | ≥ 3 grants → 18 officers (48% of matched grants) |
+| `upper_quartile` (default) | Q3 (rounded down) of officers with 2+ grants | 38 considered, median 2, Q3 3.75 → ≥ 3 grants → 18 officers (48% of matched grants) |
+| `knee` | officers above the elbow of the ranked counts | ≥ 3 → 18 |
 | `above_median` | more matched grants than the median | ≥ 2 → 38 |
 | `min_projects` + `value: N` | at least N | N = 5 → 9 |
 | `top_n` + `value: N` | the N highest-ranked (ties kept) | N = 10 → 10 |
@@ -146,7 +157,9 @@ together. With the test above (111 officers):
 
 **Caveats.** Matchmaker is not part of the documented RePORTER API; the pipeline calls
 the same service the website uses (2 requests per run, plus ~5 to the official API).
-It accepts up to 15,000 characters. If NIH changes it or it asks for a captcha, the
+It accepts up to 15,000 characters of text; longer files stop with a message saying how
+much to trim. Old `.doc` files and scanned (image-only) PDFs can't be read: save as .docx,
+or export a PDF with a text layer. If NIH changes it or it asks for a captcha, the
 step stops with a message and you can fall back to route 3. Officer matching is by
 first + last name, so two officers sharing both would be merged.
 
@@ -263,10 +276,12 @@ Every claim must cite grant numbers; any cited number that isn't in the portfoli
 flagged at the top of the report. The prompts are plain text in `workflow/prompts/` —
 edit them, or point `summarize.prompts` at your own.
 
-Model choice matters: 8B models give a serviceable first pass; 14B–70B models
-(e.g. `qwen2.5:14b`, `gemma3:27b`, `llama3.3:70b`) give noticeably better synthesis
-if your hardware allows. Raise `num_ctx` and `max_chars_per_call` together for
-large-context models.
+Model choice matters. The summaries use whatever `summarize.ollama.model` names (the
+template's default is `llama3.1:8b`); run `nih-reporter models` to see what is installed.
+On the first server run the 8B model invented two grant numbers (`U01HG012076/77` for
+the real `UM1HG012076/77`), which the citation check flagged. 14B–70B models (e.g.
+`qwen2.5:14b`, `gemma3:27b`, `llama3.3:70b`) should be more reliable if your hardware
+allows. Raise `num_ctx` and `max_chars_per_call` together for large-context models.
 
 ## Notes on the data
 
@@ -296,6 +311,7 @@ nih_reporter/
   llm.py                Ollama client
   summarize.py          per-grant digests + portfolio synthesis
   database.py, reports.py   TSV / SQLite database, PO summary, Markdown reports
+  documents.py          read aims text from .txt / .docx / .pdf
   matchmaker.py         Matchmaker query, current-officer counts, cutoff selection
   cli.py                nih-reporter command
 tests/                  offline tests (fake RePORTER / Matchmaker responses + fake Ollama server)
