@@ -527,6 +527,11 @@ def _render_cards(cards: list[tuple[dict[str, Any], str | Path]],
                   size: tuple[int, int]) -> list[dict[str, Any]]:
     from . import browser as nrbrowser
 
+    # Point Playwright at the env's browser folder before the Node driver spawns
+    # (see browser.check). The driver is created at sync_playwright() entry and
+    # inherits os.environ then; without this it defaults to ~/.cache and misses
+    # the binary that `nih-reporter setup` installs into the env. Idempotent.
+    nrbrowser.configure()
     try:
         from playwright.sync_api import sync_playwright
     except ImportError as err:

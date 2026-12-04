@@ -114,6 +114,12 @@ def launch(p: Any, install: bool = True):
 
 def check(install: bool = True) -> dict[str, str]:
     """Start Chromium once (installing it if needed) and render a test page."""
+    # Point Playwright at the env's browser folder BEFORE the Node driver is
+    # spawned. The driver is created at sync_playwright() entry and inherits
+    # os.environ at that moment; if PLAYWRIGHT_BROWSERS_PATH is not set yet, it
+    # falls back to ~/.cache and cannot find the binary that install_chromium()
+    # (a later subprocess) puts into the env. Idempotent (os.environ.setdefault).
+    configure()
     try:
         from playwright.sync_api import sync_playwright
     except ImportError as err:
