@@ -31,5 +31,8 @@ nih-reporter = "nih_reporter.cli:main"
 [tool.setuptools]
 packages = ["nih_reporter"]
 
+[tool.setuptools.package-data]
+nih_reporter = ["assets/fonts/*"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
