@@ -452,7 +452,25 @@ def chromium_path() -> str | None:
 
 def render_cards(cards: Iterable[tuple[dict[str, Any], str | Path]],
                  size: tuple[int, int] = DEFAULT_SIZE) -> list[dict[str, Path]]:
-    """Render each (card, output stem) to {stem}_front.png, {stem}_back.png, {stem}.pdf."""
+    """Render each (card, output stem) to {stem}_front.png, {stem}_back.png, {stem}.pdf.
+
+    Playwright's sync API refuses to run inside an asyncio event loop (Snakemake runs
+    `run:` blocks inside one), so in that case the rendering happens on a worker thread.
+    """
+    import asyncio
+
+    items = list(cards)
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return _render_cards(items, size)
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(_render_cards, items, size).result()
+
+
+def _render_cards(cards: list[tuple[dict[str, Any], str | Path]],
+                  size: tuple[int, int]) -> list[dict[str, Path]]:
     try:
         from playwright.sync_api import Error as PWError
         from playwright.sync_api import sync_playwright

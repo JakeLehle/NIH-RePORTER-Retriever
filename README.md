@@ -38,6 +38,9 @@ conda activate nih-reporter
 ollama pull llama3.1:8b                  # or any model; set summarize.ollama.model in config.yaml
 nih-reporter models                      # installed models + the one the config will use
 ollama serve                             # if not already running as a service
+
+# For flashcards - a headless browser renders them (one-time):
+playwright install chromium
 ```
 
 ## Quick start
@@ -235,6 +238,12 @@ results/
 │   ├── {portfolio}.md            readable landscape summary + grant digest table
 │   ├── {portfolio}.json          same, structured: per-grant digests + synthesis
 │   └── cache/{model}/            per-grant digests, reused on reruns
+├── cards/                        study flashcards (program officers by default)
+│   ├── {portfolio}.json          card content + facts
+│   ├── {portfolio}_front.png     1920x1080 front: facts, charts, "What does this officer fund?"
+│   ├── {portfolio}_back.png      1920x1080 back: focus, questions, approaches, themes, quiz
+│   ├── {portfolio}.pdf           both sides
+│   └── deck.pptx, deck.pdf       all cards, front then back, sorted by last name
 ├── raw/{search}.json             untouched API records + retrieval timestamp
 ├── database/                     portfolio.tsv (one row per grant), records.tsv,
 │                                 query_hits.tsv, portfolio.jsonl, nih_reporter.sqlite
@@ -326,6 +335,36 @@ the real `UM1HG012076/77`), which the citation check flagged. 14B–70B models (
 `qwen2.5:14b`, `gemma3:27b`, `llama3.3:70b`) should be more reliable if your hardware
 allows. Raise `num_ctx` and `max_chars_per_call` together for large-context models.
 
+## Flashcards
+
+For every program-officer summary the pipeline makes a two-sided study card at a fixed
+16:9 size (1920×1080 px, a standard PowerPoint slide), as PNGs and a PDF, plus
+`cards/deck.pptx` and `cards/deck.pdf` with all cards (front, back, front, back …,
+sorted by last name) so you can click through and quiz yourself.
+
+- **Front:** name, institute, email (from Matchmaker when available), active grants,
+  latest-year dollars, grants ending by next year, charts of grant types and end years,
+  top organizations, and the cue *"What does this officer fund?"*.
+- **Back:** a one-line focus, 3–5 core questions, 5–8 models and approaches, 3–5 themes,
+  2–3 example grants (real titles from the data) and 3–5 quiz questions with answers.
+
+Facts and charts come only from the data. The text on the back is written by the
+local model in `summarize.ollama` from the existing summary (prompt:
+`workflow/prompts/flashcard.txt`); list lengths are capped, and any grant number the
+model cites that isn't in the portfolio is dropped from the examples and flagged on the
+card. Text that is too long ends with "…" rather than overflowing.
+
+```bash
+nih-reporter cards results/summaries/              # all program-officer summaries
+nih-reporter cards results/summaries/po_pazin_michael.json --no-deck
+nih-reporter cards results/summaries/ --include program_officer,opportunity
+```
+
+In a pipeline run, cards are made after the summaries when `cards.enabled: true`
+(default). Settings: `cards.include` (portfolio kinds), `cards.size`, `cards.deck`,
+`cards.prompt`. Rendering uses Playwright with Chromium (`playwright install chromium`
+once; or set `PLAYWRIGHT_CHROMIUM` to an existing Chrome/Chromium binary).
+
 ## Notes on the data
 
 * RePORTER returns one record per *application* (each fiscal year, supplement and
@@ -344,6 +383,7 @@ allows. Raise `num_ctx` and `max_chars_per_call` together for large-context mode
 config/                 example config.yaml + input tables
 workflow/Snakefile      [matchmaker checkpoint] → query_spec → fetch_query → grant_file / group_grant_file
                         → check_grant_files → summarize_portfolio
+                        → card_content → card_render → card_deck
                         (+ flatten_query, build_database, reports)
 workflow/prompts/       LLM prompt templates
 nih_reporter/
@@ -356,6 +396,7 @@ nih_reporter/
   database.py, reports.py   TSV / SQLite database, PO summary, Markdown reports
   documents.py          read aims text from .txt / .docx / .pdf
   matchmaker.py         Matchmaker query, current-officer counts, cutoff selection
+  cards.py              flashcard content, SVG charts, HTML template, PNG/PDF rendering, deck
   cli.py                nih-reporter command
 tests/                  offline tests (fake RePORTER / Matchmaker responses + fake Ollama server)
 ```

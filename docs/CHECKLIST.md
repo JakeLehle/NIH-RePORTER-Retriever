@@ -117,6 +117,15 @@ server's A/B test found reasoning output ("thinking") was the main cost.
       `OLLAMA_NUM_PARALLEL`; compare the **Run:** lines.
 - [ ] Spot-check that digests with thinking off are as good as with it on.
 
+### Flashcards + officer network (plan: docs/PLAN_cards_atlas.md)
+- [x] Phase 1 in code (2026-12-04): two-sided 1920x1080 cards (PNG + PDF) per officer,
+      deck.pptx + deck.pdf, `nih-reporter cards`, Snakemake card steps.
+- [ ] **On the server:** `pip install -e . && playwright install chromium`, then
+      `nih-reporter cards results_mm/summaries/`; review the deck: does the text fit, are
+      the facts right, are the questions/quiz useful?
+- [ ] Phase 2: officer atlas (embeddings, Spearman network, modules, `network.html` with click-to-card).
+- [ ] Phase 3: refresh, scheduling, module names. Phase 4: AI illustrations.
+
 ### Later: speed and upkeep
 - [ ] Decide if the summary time is worth it once quality is graded.
 - [ ] Shorter digest prompt / smaller digest model, with a larger model for synthesis only.

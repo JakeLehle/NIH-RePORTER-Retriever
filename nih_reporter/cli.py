@@ -7,6 +7,7 @@
     nih-reporter search --po-file my_pos.tsv      # same, for a table of officers
     nih-reporter matchmaker specific_aims.docx    # find officers for your aims (.txt/.docx/.pdf)
     nih-reporter models                           # Ollama models installed / used by the config
+    nih-reporter cards results/summaries/         # flashcards (PNG/PDF) + deck.pptx
     nih-reporter summarize results/grants/po_pazin_michael.json --model llama3.1:8b
 """
 
@@ -205,6 +206,54 @@ def summarize_cmd(grant_file, config_yaml, model, host, port, num_ctx, parallel,
     summarize_portfolio(grant_path, out / f"{grant_path.stem}.json", out / f"{grant_path.stem}.md", cfg,
                         cache_dir=out / "cache", manifest=manifest if manifest.exists() else None)
     click.echo(f"Wrote {out / (grant_path.stem + '.md')}")
+
+
+@main.command("cards", help="Make study flashcards (PNG/PDF + pptx deck) from portfolio summaries. "
+                            "Give summary .json files or a summaries/ folder.")
+@click.argument("paths", nargs=-1, required=True, type=click.Path(exists=True))
+@click.option("--config", "config_yaml", type=click.Path(dir_okay=False), default="config/config.yaml",
+              show_default=True, help="Model settings (summarize.ollama) and card settings (cards).")
+@click.option("--out-dir", help="Default: cards/ next to the summaries folder.")
+@click.option("--include", help="Comma-separated portfolio kinds when a folder is given "
+                                "(program_officer, opportunity, text, group). Default: from the config.")
+@click.option("--model", help="Override summarize.ollama.model")
+@click.option("--port", type=int, help="Override summarize.ollama.port")
+@click.option("--no-deck", is_flag=True, help="Skip deck.pptx / deck.pdf.")
+def cards_cmd(paths, config_yaml, out_dir, include, model, port, no_deck):
+    from .cards import CardError, make_cards, load_emails, portfolio_kind
+
+    cfg_all = yaml.safe_load(Path(config_yaml).read_text()) if Path(config_yaml).exists() else {}
+    cfg_all = cfg_all or {}
+    card_cfg = dict(cfg_all.get("cards") or {})
+    ollama = dict((cfg_all.get("summarize") or {}).get("ollama") or {})
+    if model:
+        ollama["model"] = model
+    if port:
+        ollama["port"] = port
+    if not ollama.get("model"):
+        raise click.UsageError("No model: give --model or a config with summarize.ollama.model")
+    kinds = set((include.split(",") if include else card_cfg.get("include")) or ["program_officer"])
+
+    files = []
+    for p in map(Path, paths):
+        if p.is_dir():
+            files += [f for f in sorted(p.glob("*.json")) if portfolio_kind(f.stem) in kinds]
+        else:
+            files.append(p)
+    if not files:
+        raise click.UsageError(f"No summary .json files found for kinds {sorted(kinds)}")
+    base = files[0].parent
+    out = Path(out_dir) if out_dir else base.parent / "cards"
+    emails = load_emails(base.parent / "matchmaker")
+    click.echo(f"Making {len(files)} card(s) with {ollama['model']} -> {out}")
+    try:
+        res = make_cards(files, out, {"ollama": ollama, "prompt": card_cfg.get("prompt"),
+                                      "size": card_cfg.get("size")},
+                         emails=emails, deck=not no_deck)
+    except CardError as err:
+        raise click.ClickException(str(err))
+    click.echo(f"Done: {res['cards']} card(s)" + (f", deck with {res['slides']} slides" if res.get("slides") else "")
+               + f" in {out}")
 
 
 @main.command("models", help="List the models installed in Ollama and show which one the config will use.")

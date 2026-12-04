@@ -99,3 +99,13 @@ summarize:
     grant_extraction: workflow/prompts/grant_extraction.txt
     partial_synthesis: workflow/prompts/partial_synthesis.txt
     portfolio_synthesis: workflow/prompts/portfolio_synthesis.txt
+
+# Study flashcards for each portfolio summary (needs summarize.enabled).
+# Text comes from the local model above; facts (counts, dollars, years, email) from the data.
+# Rendering needs Playwright + Chromium:  pip install playwright && playwright install chromium
+cards:
+  enabled: true
+  include: [program_officer]        # also: opportunity, text, group
+  size: [1920, 1080]                # px; 16:9 = a PowerPoint slide
+  deck: true                        # cards/deck.pptx + cards/deck.pdf (front, back, front, back ...)
+  prompt: workflow/prompts/flashcard.txt

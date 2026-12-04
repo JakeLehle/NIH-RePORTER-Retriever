@@ -157,20 +157,20 @@ module_name), `build.json` (params, counts, modularity), and **`{atlas}/network.
       if Playwright or Chromium is missing ("pip install playwright && playwright install chromium").
 - [x] **P1.6** `cards.py`, deck: `build_deck(png_pairs, pptx_path, pdf_path)` (python-pptx,
       13.333×7.5 in, picture full-bleed; PDF by merging the per-card PDFs with `pypdf`).
-- [ ] **P1.7** Snakefile: `CARDS_CFG`; `card_portfolios()` = portfolios filtered by
+- [x] **P1.7** Snakefile: `CARDS_CFG`; `card_portfolios()` = portfolios filtered by
       `include`. Rules `card_content` (in: summary + grant file; out: `cards/{pid}.json`;
       `resources: ollama=1`; params = content-only cfg), `card_render` (out: front/back
       PNG + PDF), `card_deck` (all → `deck.pptx`, `deck.pdf`). Add to `rule all` when
       `cards.enabled and summarize.enabled`.
-- [ ] **P1.8** CLI `nih-reporter cards SUMMARY_JSON_OR_DIR... [--config] [--out-dir]
+- [x] **P1.8** CLI `nih-reporter cards SUMMARY_JSON_OR_DIR... [--config] [--out-dir]
       [--no-deck]` (finds the grant file next to it: `../grants/{pid}.json`).
-- [ ] **P1.9** Deps: `python-pptx`, `playwright` in `pyproject.toml` and `environment.yml`.
+- [x] **P1.9** Deps: `python-pptx`, `playwright` in `pyproject.toml` and `environment.yml`.
       Config block `cards:` (§4).
-- [ ] **P1.10** Tests: content validation and trimming, citation flag, facts from data,
+- [x] **P1.10** Tests: content validation and trimming, citation flag, facts from data,
       SVG output, fragment and page HTML contain the key fields, render (skipped if Chromium
       is unavailable; checks the PNG is 1920×1080 and the PDF has 2 pages), deck has 2×N
       slides, Snakemake e2e with fake Ollama. Visually inspect 2 rendered cards (Read the PNG).
-- [ ] **P1.11** README "Flashcards" section; CHECKLIST; PR.
+- [x] **P1.11** README "Flashcards" section; CHECKLIST; PR.
 - Acceptance: for each officer, front/back PNG at exactly 1920×1080 with no text overflow,
   a 2-page PDF, and a deck with 2×N slides; facts match the summary; all tests pass.
 
@@ -266,3 +266,4 @@ module_name), `build.json` (params, counts, modularity), and **`{atlas}/network.
 - 2026-12-04: plan written and approved; no code yet. Next: P1.1.
 - 2026-12-04: P1.1 (tests/conftest.py FakeOllama with flashcard + /api/embed; tests/data/summary_po.json) and P1.2 (prompt) done. Next: P1.3.
 - 2026-12-04: P1.3–P1.6 done in nih_reporter/cards.py (build_card, svg charts, card_fragment/page/document, render_cards via Playwright, build_deck). Worst-case content checked visually at 1920x1080: fits. Next: P1.7 Snakefile.
+- 2026-12-04: P1.7–P1.11 done: Snakefile card_content/card_render/card_deck (card rules constrained to po_/opp_/txt_/group_ ids to avoid deck.pdf ambiguity); render_cards runs on a worker thread when an asyncio loop is running (Snakemake 9 run: blocks); `nih-reporter cards`; tests/test_cards.py (10); README Flashcards. Phase 1 complete -> PR. Next: Phase 2 (P2.1) after the user's server test.

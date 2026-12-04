@@ -15,6 +15,10 @@ Phase 1 - retrieval only (no AI):
 Phase 2 - summarisation with a local LLM (Ollama), if summarize.enabled:
     grants/manifest.json + grants/{portfolio}.json -> summaries/{portfolio}.md / .json
 
+Flashcards, if cards.enabled (needs summaries):
+    summaries/{portfolio}.json -> cards/{portfolio}.json -> cards/{portfolio}_front.png,
+    _back.png, .pdf -> cards/deck.pptx + deck.pdf
+
 Run from the repository root:
     snakemake -s workflow/Snakefile --configfile config/config.yaml --cores 1 --resources ollama=1
     ... retrieve      # Phase 1 only (plus Matchmaker if enabled)
@@ -32,6 +36,7 @@ sys.path.insert(0, str(REPO_ROOT))
 from nih_reporter.queries import QuerySpec, build_queries, groups_of
 from nih_reporter import pipeline, database, reports, landscape, summarize, matchmaker
 from nih_reporter.documents import read_document
+from nih_reporter import cards
 
 _pkg_log = logging.getLogger("nih_reporter")
 _pkg_log.setLevel(logging.INFO)
@@ -61,6 +66,12 @@ SUMMARIZE = bool(SUMMARIZE_CFG.get("enabled", False))
 _SPEED_KEYS = {"parallel_requests"}
 _SPEED_OLLAMA_KEYS = {"host", "port", "timeout_seconds", "keep_alive", "think",
                       "num_ctx_digest", "num_predict_digest"}
+
+
+CARDS_CFG = config.get("cards") or {}
+CARDS = bool(CARDS_CFG.get("enabled", False)) and SUMMARIZE
+CARD_KINDS = set(CARDS_CFG.get("include") or ["program_officer"])
+CARD_SIZE = tuple(CARDS_CFG.get("size") or cards.DEFAULT_SIZE)
 
 
 def summarize_content_cfg():
@@ -152,10 +163,28 @@ def summaries(wildcards=None):
     return expand(OUT / "summaries" / "{pid}.md", pid=portfolios()) if SUMMARIZE else []
 
 
+def card_portfolios():
+    return [p for p in portfolios() if cards.portfolio_kind(p) in CARD_KINDS]
+
+
+def card_files(pids):
+    return [OUT / "cards" / f"{p}{suffix}" for p in pids for suffix in ("_front.png", "_back.png", ".pdf")]
+
+
+def card_targets(wildcards=None):
+    if not CARDS:
+        return []
+    out = card_files(card_portfolios())
+    if CARDS_CFG.get("deck", True) and card_portfolios():
+        out += [OUT / "cards" / "deck.pptx", OUT / "cards" / "deck.pdf"]
+    return out
+
+
 rule all:
     input:
         phase1,
         summaries,
+        card_targets,
 
 
 # Phase 1 only (no LLM):  snakemake ... retrieve
@@ -346,3 +375,59 @@ rule summarize_portfolio:
                 cache_dir=OUT / "summaries" / "cache", manifest=input.manifest)
         finally:
             release(h)
+
+
+# Flashcards: card text from the summary (local LLM) + facts from the data,
+# rendered to fixed-size PNG/PDF, then a pptx/PDF deck.
+# Reruns when the summary, the model/temperature/seed or the card prompt changes.
+rule card_content:
+    wildcard_constraints:
+        pid="(?:po|opp|txt|group)_[A-Za-z0-9_\\-]+",
+    input:
+        summary=OUT / "summaries" / "{pid}.json",
+    output:
+        OUT / "cards" / "{pid}.json",
+    params:
+        cfg=lambda wc: summarize_content_cfg() + json.dumps(CARDS_CFG.get("prompt") or ""),
+    log:
+        OUT / "logs" / "cards" / "{pid}.log",
+    resources:
+        ollama=1,
+    run:
+        h = log_to(log[0])
+        try:
+            card = cards.build_card(
+                input.summary, {"ollama": SUMMARIZE_CFG.get("ollama") or {}, "prompt": CARDS_CFG.get("prompt")},
+                emails=cards.load_emails(MM_DIR))
+            pipeline.write_json(card, output[0])
+        finally:
+            release(h)
+
+
+rule card_render:
+    wildcard_constraints:
+        pid="(?:po|opp|txt|group)_[A-Za-z0-9_\\-]+",
+    input:
+        OUT / "cards" / "{pid}.json",
+    output:
+        OUT / "cards" / "{pid}_front.png",
+        OUT / "cards" / "{pid}_back.png",
+        OUT / "cards" / "{pid}.pdf",
+    run:
+        cards.render_cards([(pipeline.read_json(input[0]), OUT / "cards" / wildcards.pid)], CARD_SIZE)
+
+
+rule card_deck:
+    input:
+        lambda wc: [OUT / "cards" / f"{p}.json" for p in card_portfolios()] + card_files(card_portfolios()),
+    output:
+        OUT / "cards" / "deck.pptx",
+        OUT / "cards" / "deck.pdf",
+    run:
+        items = []
+        for p in card_portfolios():
+            stem = OUT / "cards" / p
+            items.append((pipeline.read_json(f"{stem}.json"),
+                          {"front": Path(f"{stem}_front.png"), "back": Path(f"{stem}_back.png"),
+                           "pdf": Path(f"{stem}.pdf")}))
+        cards.build_deck(items, output[0], output[1])
