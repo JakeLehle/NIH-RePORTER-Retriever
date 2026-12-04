@@ -233,6 +233,18 @@ def _md_cell(text: Any) -> str:
     return " ".join(str(text or "").split()).replace("|", "/")
 
 
+_EMPTY_DIGEST_CELL = "(not stated in abstract)"
+
+
+def _digest_cell(text: Any) -> str:
+    """Appendix cell for a digest field the model extracted.
+
+    Renders a visible placeholder when the digest is empty, so a faithful
+    "nothing to extract" (e.g. a thin supplement abstract) is not mistaken
+    for a failed lookup that left the cell blank."""
+    return _md_cell(text) or _EMPTY_DIGEST_CELL
+
+
 def render_markdown(doc: dict[str, Any], digests: dict[str, dict[str, Any]], synthesis: str,
                     meta: dict[str, Any], unknown_ids: list[str]) -> str:
     s, ov = doc["search"], doc["overview"]
@@ -269,7 +281,7 @@ def render_markdown(doc: dict[str, Any], digests: dict[str, dict[str, Any]], syn
         lines.append(
             f"| [{g['core_project_num']}]({g.get('reporter_url') or ''}) | {_md_cell(g['title'])} | "
             f"{_md_cell(_pi(g))} | {g['dates'].get('project_end')} | "
-            f"{_md_cell(d.get('research_question'))} | {_md_cell(d.get('approach'))} |")
+            f"{_digest_cell(d.get('research_question'))} | {_digest_cell(d.get('approach'))} |")
     return "\n".join(lines) + "\n"
 
 
