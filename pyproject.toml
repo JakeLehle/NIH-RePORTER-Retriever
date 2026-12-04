@@ -13,8 +13,10 @@ requires-python = ">=3.10"
 dependencies = [
     "click>=8",
     "pandas>=2",
+    "playwright>=1.40",
     "pypdf>=4",
     "python-docx>=1.1",
+    "python-pptx>=0.6.23",
     "pyyaml>=6",
     "requests>=2.28",
     "snakemake>=8",
@@ -28,6 +30,9 @@ nih-reporter = "nih_reporter.cli:main"
 
 [tool.setuptools]
 packages = ["nih_reporter"]
+
+[tool.setuptools.package-data]
+nih_reporter = ["assets/fonts/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
