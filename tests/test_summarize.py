@@ -1,69 +1,15 @@
 """Summarisation tests against a fake Ollama server (no model needed)."""
 
-import json
-import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
+from conftest import FakeOllama
 
 from nih_reporter.landscape import build_grant_file, check_grant_files
 from nih_reporter.llm import LLMError, OllamaClient, parse_json_reply
 from nih_reporter.summarize import chunk_blocks, summarize_portfolio
 
 DATA = Path(__file__).parent / "data"
-
-
-class FakeOllama(BaseHTTPRequestHandler):
-    calls: list = []
-
-    def log_message(self, *args):
-        pass
-
-    def _send(self, obj):
-        body = json.dumps(obj).encode()
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def do_GET(self):
-        self._send({"models": [{"name": "fake-model:latest"}, {"name": "nothink-model:latest"}]})
-
-    def do_POST(self):
-        req = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        FakeOllama.calls.append(req)
-        if req["model"].startswith("nothink") and "think" in req:
-            body = json.dumps({"error": f'"{req["model"]}" does not support thinking'}).encode()
-            self.send_response(400)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-            return
-        user = req["messages"][-1]["content"]
-        if req.get("format") == "json":
-            content = "<think>hmm</think>" + json.dumps({
-                "research_question": "How do variants change regulation?",
-                "specific_aims": ["Aim 1", "Aim 2"], "approach": "MPRA and CRISPR screens",
-                "methods_and_technologies": ["MPRA"], "model_systems": ["iPSC"],
-                "research_area": ["genomics"], "outputs": ["catalog"], "keywords": ["enhancer"]})
-        elif "ANALYST NOTES" in user or "GRANT DIGESTS" in user:
-            ids = [w.strip("[]") for w in user.split() if w.startswith("[") and w.endswith("]")]
-            content = f"## Portfolio overview\nCites {ids[0] if ids else ''} and [R01ZZ999999].\n"
-        else:
-            content = "### partial notes"
-        self._send({"message": {"role": "assistant", "content": content}})
-
-
-@pytest.fixture
-def ollama():
-    FakeOllama.calls = []
-    server = ThreadingHTTPServer(("127.0.0.1", 0), FakeOllama)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    yield server.server_address[1]
-    server.shutdown()
 
 
 def _grant_file(tmp_path):

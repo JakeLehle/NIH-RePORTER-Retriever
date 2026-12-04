@@ -129,32 +129,33 @@ module_name), `build.json` (params, counts, modularity), and **`{atlas}/network.
 ## 6. Phases and steps
 
 ### Phase 1: Flashcards (PR "Officer flashcards: cards, PNG/PDF, deck")
-- [ ] **P1.1** Shared test fixtures: move `FakeOllama` to `tests/conftest.py`. Add card-JSON
+- [x] **P1.1** Shared test fixtures: move `FakeOllama` to `tests/conftest.py`. Add card-JSON
       replies (when the system prompt contains "flashcard") and `/api/embed` (deterministic
       vectors from a hash of the text). Add `tests/data/summary_po.json`, a real summary
       made with the fake from `raw_po.json`; commit it.
-- [ ] **P1.2** `workflow/prompts/flashcard.txt` (=== SYSTEM === / === USER ===). Input:
+- [x] **P1.2** `workflow/prompts/flashcard.txt` (=== SYSTEM === / === USER ===). Input:
       synthesis + compact digests + facts. Output: the JSON `content` block exactly. The
       prompt says: cite only the provided grant IDs, no generic filler, ≤25-word focus.
-- [ ] **P1.3** `nih_reporter/cards.py`, content step:
+- [x] **P1.3** `nih_reporter/cards.py`, content step:
       `card_facts(summary, grant_doc, emails)` (pure data);
-      `build_card(summary_path, grant_path, cfg, client, emails=None) -> dict`
+      `build_card(summary_path, cfg, client, emails=None) -> dict` (facts come from the
+      summary's overview, so the grant file isn't needed)
       (LLM via `chat_json` with `think` from config; validate lengths, trim lists;
       citation check with `GRANT_ID_RE` against the portfolio; one retry on bad JSON);
       `load_emails(matchmaker_dir) -> {po_key: email}`.
-- [ ] **P1.4** `cards.py`, visuals and HTML: `svg_bar(dict)`, `svg_timeline(years)`
+- [x] **P1.4** `cards.py`, visuals and HTML: `svg_bar(dict)`, `svg_timeline(years)`
       (inline SVG, no deps); `CARD_CSS`; `card_fragment(card, side) -> str` (div only,
       reused by the viewer); `card_page(card, side, size) -> str` (full HTML page).
       Layout: front = name, institute, focus, grant-type bar, end-year timeline,
       $ + n grants, email, big "What does this officer fund?"; back = 3 columns
       (Core questions | Models & approaches | Themes) + example grants + quiz strip.
       Long text is clamped with CSS so nothing overflows the fixed size.
-- [ ] **P1.5** `cards.py`, rendering: `render_cards(cards, out_dir, size)`. One Playwright
+- [x] **P1.5** `cards.py`, rendering: `render_cards(cards, out_dir, size)`. One Playwright
       browser for all cards: `set_content`, `screenshot` → PNG, `page.pdf(width, height)`
       → per-card PDF (front + back pages). `chromium_path()` picks
       `PLAYWRIGHT_CHROMIUM` / `/opt/pw-browsers` if present, else the default. Clear error
       if Playwright or Chromium is missing ("pip install playwright && playwright install chromium").
-- [ ] **P1.6** `cards.py`, deck: `build_deck(png_pairs, pptx_path, pdf_path)` (python-pptx,
+- [x] **P1.6** `cards.py`, deck: `build_deck(png_pairs, pptx_path, pdf_path)` (python-pptx,
       13.333×7.5 in, picture full-bleed; PDF by merging the per-card PDFs with `pypdf`).
 - [ ] **P1.7** Snakefile: `CARDS_CFG`; `card_portfolios()` = portfolios filtered by
       `include`. Rules `card_content` (in: summary + grant file; out: `cards/{pid}.json`;
@@ -263,3 +264,5 @@ module_name), `build.json` (params, counts, modularity), and **`{atlas}/network.
 
 ## 9. Progress log
 - 2026-12-04: plan written and approved; no code yet. Next: P1.1.
+- 2026-12-04: P1.1 (tests/conftest.py FakeOllama with flashcard + /api/embed; tests/data/summary_po.json) and P1.2 (prompt) done. Next: P1.3.
+- 2026-12-04: P1.3–P1.6 done in nih_reporter/cards.py (build_card, svg charts, card_fragment/page/document, render_cards via Playwright, build_deck). Worst-case content checked visually at 1920x1080: fits. Next: P1.7 Snakefile.

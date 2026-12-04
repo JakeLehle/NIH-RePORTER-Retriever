@@ -1,0 +1,189 @@
+{
+  "schema_version": 1,
+  "portfolio": {
+    "portfolio_id": "po_pazin_michael",
+    "query_id": "po_pazin_michael",
+    "query_type": "program_officer",
+    "searched_for": "Michael Pazin",
+    "label": "Michael Pazin",
+    "group": "NHGRI functional genomics",
+    "criteria": {
+      "include_active_projects": true,
+      "po_names": [
+        {
+          "first_name": "Michael",
+          "last_name": "Pazin"
+        }
+      ]
+    },
+    "complete_grants": false,
+    "retrieved_at": "2026-11-19T15:33:02+00:00",
+    "reporter_url": "https://reporter.nih.gov/search/S5WUpqAmBEexwY81L8e47A/projects",
+    "api_total_reported": 65,
+    "search_records": 4,
+    "grant_lookup_records": 0,
+    "api_records": 4
+  },
+  "overview": {
+    "n_grants": 3,
+    "total_award_latest_fy": 5473155.0,
+    "activity_codes": {
+      "UM1": 2,
+      "DP2": 1
+    },
+    "institutes": {
+      "NHGRI": 3
+    },
+    "program_officers": {
+      "Michael J Pazin": 3
+    },
+    "funding_opportunities": {
+      "RFA-RM-23-005": 1,
+      "RFA-RM-20-004": 1,
+      "RFA-HG-20-043": 1,
+      "PA-26-001": 1
+    },
+    "organizations": {
+      "YALE UNIVERSITY": 1,
+      "CARNEGIE-MELLON UNIVERSITY": 1,
+      "MASSACHUSETTS GENERAL HOSPITAL": 1
+    },
+    "project_end_years": {
+      "2027": 3
+    },
+    "spending_categories": {
+      "Genetics": 3,
+      "Human Genome": 3,
+      "Stem Cell Research": 2,
+      "Stem Cell Research - Embryonic - Non-Human": 1,
+      "Bioengineering": 1,
+      "Data Science": 1,
+      "Machine Learning and Artificial Intelligence": 1,
+      "Networking and Information Technology R&D (NITRD)": 1,
+      "Stem Cell Research - Embryonic - Human": 1,
+      "Biotechnology": 1,
+      "Cardiovascular": 1,
+      "Heart Disease": 1,
+      "Heart Disease - Coronary Heart Disease": 1,
+      "Hematology": 1
+    },
+    "grants_missing_abstract": 0
+  },
+  "summary": {
+    "generated_at": "2026-12-04T05:42:23+00:00",
+    "model": "fake-model",
+    "ollama_options": {
+      "temperature": 0.2,
+      "num_ctx": 32768,
+      "seed": 42
+    },
+    "ollama_settings": {
+      "model": "fake-model",
+      "temperature": 0.2,
+      "seed": 42,
+      "think": false,
+      "num_ctx": 32768,
+      "num_ctx_digest": 8192,
+      "num_predict_digest": 1536
+    },
+    "timing": {
+      "grants": 3,
+      "digests_from_cache": 0,
+      "digests_run": 3,
+      "digests_failed": 0,
+      "digest_seconds_median": 0.0,
+      "digest_seconds_p90": 0.0,
+      "digest_seconds_max": 0.0,
+      "digest_wall_seconds": 0.0,
+      "synthesis_wall_seconds": 0.0,
+      "parallel_requests": 1
+    },
+    "prompts": {
+      "grant_extraction": "/home/user/NIH-RePORTER-Retriever/workflow/prompts/grant_extraction.txt",
+      "partial_synthesis": "/home/user/NIH-RePORTER-Retriever/workflow/prompts/partial_synthesis.txt",
+      "portfolio_synthesis": "/home/user/NIH-RePORTER-Retriever/workflow/prompts/portfolio_synthesis.txt"
+    },
+    "source_file": "results/grants/po_pazin_michael.json",
+    "source_sha256": "002a03ae8f73aade11316982b03f5f8981b556d731251e0715969b5a96704715",
+    "synthesis_parts": 1
+  },
+  "cited_ids_not_in_portfolio": [],
+  "synthesis_markdown": "## Portfolio overview\nA functional-genomics portfolio centred on how noncoding variation changes gene regulation [UM1HG012010], with technology development [DP2HG014283] and 4D nucleome work [UM1HG011593].\n\n## Research themes\n### Variant effects on regulation\n[UM1HG012010] characterises variants in heart and blood disease with CRISPR base editing.\n### Genome structure\n[UM1HG011593] studies 4D nucleome structure and function.\n\n## Approaches and technologies\nCRISPR base editing, MPRA, chromatin conformation capture, imaging.\n\n## Patterns across the portfolio\nLarge UM1 centres alongside a DP2 new-innovator award.\n\n## Gaps and opportunities\nFew projects link variant effects to 3D structure in the same cell types.",
+  "grant_digests": [
+    {
+      "core_project_num": "DP2HG014283",
+      "title": "Genomic encoding of heterogeneity",
+      "research_question": "How do variants change regulation?",
+      "specific_aims": [
+        "Aim 1",
+        "Aim 2"
+      ],
+      "approach": "MPRA and CRISPR screens",
+      "methods_and_technologies": [
+        "MPRA"
+      ],
+      "model_systems": [
+        "iPSC"
+      ],
+      "research_area": [
+        "genomics"
+      ],
+      "outputs": [
+        "catalog"
+      ],
+      "keywords": [
+        "enhancer"
+      ]
+    },
+    {
+      "core_project_num": "UM1HG011593",
+      "title": "Multiscale Analyses of 4D Nucleome Structure and Function by Comprehensive Multimodal Data Integration",
+      "research_question": "How do variants change regulation?",
+      "specific_aims": [
+        "Aim 1",
+        "Aim 2"
+      ],
+      "approach": "MPRA and CRISPR screens",
+      "methods_and_technologies": [
+        "MPRA"
+      ],
+      "model_systems": [
+        "iPSC"
+      ],
+      "research_area": [
+        "genomics"
+      ],
+      "outputs": [
+        "catalog"
+      ],
+      "keywords": [
+        "enhancer"
+      ]
+    },
+    {
+      "core_project_num": "UM1HG012010",
+      "title": "Comprehensive characterization of variants underlying heart and blood diseases with CRISPR base editing",
+      "research_question": "How do variants change regulation?",
+      "specific_aims": [
+        "Aim 1",
+        "Aim 2"
+      ],
+      "approach": "MPRA and CRISPR screens",
+      "methods_and_technologies": [
+        "MPRA"
+      ],
+      "model_systems": [
+        "iPSC"
+      ],
+      "research_area": [
+        "genomics"
+      ],
+      "outputs": [
+        "catalog"
+      ],
+      "keywords": [
+        "enhancer"
+      ]
+    }
+  ]
+}

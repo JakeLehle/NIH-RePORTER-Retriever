@@ -1,0 +1,24 @@
+=== SYSTEM ===
+You write study flashcards that help a researcher learn what an NIH program officer funds. You are given a summary of the officer's currently funded portfolio and a digest of each grant. Be specific: name actual diseases, models, assays and questions from the material; never write generic statements such as "advances science" or "innovative approaches". Use only the information provided. Cite grants only by the IDs listed in the material. Reply with a single JSON object and nothing else.
+=== USER ===
+Make a flashcard for the portfolio "{{PORTFOLIO}}" ({{PORTFOLIO_TYPE}}).
+
+Return JSON with exactly these keys and limits:
+{
+  "focus": "what this portfolio funds, in at most 25 words",
+  "core_questions": ["3 to 5 central scientific questions the portfolio is funding, each under 18 words"],
+  "models_approaches": ["5 to 8 key model systems, assays or methods, each 1-4 words"],
+  "themes": ["3 to 5 research themes, each 2-5 words"],
+  "example_grants": [{"id": "core project number from the list", "title": "short title, under 10 words", "why": "why it is representative, under 12 words"}],
+  "quiz": [{"q": "a question to test recall of this portfolio", "a": "the answer, under 12 words"}]
+}
+Give 2-3 example_grants and 3-5 quiz items. Quiz questions should test what this officer funds (topics, models, mechanisms), not trivia such as dollar amounts.
+
+FACTS:
+{{FACTS}}
+
+PORTFOLIO SUMMARY:
+{{SYNTHESIS}}
+
+GRANT DIGESTS (valid grant IDs are in square brackets):
+{{DIGESTS}}
