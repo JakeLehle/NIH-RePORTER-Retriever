@@ -37,7 +37,11 @@ phase; the user tests each on the server before the next is tuned.
   `uv pip install -e ".[test]"`.
 - Chromium in this container: `/opt/pw-browsers/chromium*`. Python Playwright needs
   `pip install playwright`, then launch with `executablePath` pointing to the existing
-  chromium. Do not run `playwright install` here. On the server: `playwright install chromium` once.
+  chromium (tests/conftest.py sets PLAYWRIGHT_CHROMIUM to it). The playwright CDN is blocked
+  here. On the server everything comes from environment.yml (conda-forge `playwright-python`
+  + Chromium's libraries) and `nih-reporter setup` downloads the browser into the env.
+- **User rule: all software goes in the conda env (`environment.yml`)**, so the env can be
+  removed and rebuilt for a clean run. Add every new dependency there (and to pyproject).
 - A fake Ollama for tests lives in `tests/test_summarize.py` (`FakeOllama`). Extend it, or
   copy it into a shared `tests/conftest.py` (step P1.1), for card JSON and `/api/embed`.
 - Live network allowed: `api.reporter.nih.gov`, `reporter.nih.gov`, package registries
@@ -154,7 +158,7 @@ module_name), `build.json` (params, counts, modularity), and **`{atlas}/network.
       browser for all cards: `set_content`, `screenshot` → PNG, `page.pdf(width, height)`
       → per-card PDF (front + back pages). `chromium_path()` picks
       `PLAYWRIGHT_CHROMIUM` / `/opt/pw-browsers` if present, else the default. Clear error
-      if Playwright or Chromium is missing ("pip install playwright && playwright install chromium").
+      if Playwright or Chromium is missing (superseded: see browser.py and `nih-reporter setup`).
 - [x] **P1.6** `cards.py`, deck: `build_deck(png_pairs, pptx_path, pdf_path)` (python-pptx,
       13.333×7.5 in, picture full-bleed; PDF by merging the per-card PDFs with `pypdf`).
 - [x] **P1.7** Snakefile: `CARDS_CFG`; `card_portfolios()` = portfolios filtered by
@@ -250,7 +254,7 @@ module_name), `build.json` (params, counts, modularity), and **`{atlas}/network.
   module, a PI similarity network; reading list per module.
 
 ## 7. Server test notes (hand to the server agents per phase)
-- P1: `pip install -e . && playwright install chromium`; `nih-reporter cards results_mm/summaries/`;
+- P1: rebuild env from environment.yml; `nih-reporter setup`; `nih-reporter cards results_mm/summaries/`;
   open `results_mm/cards/deck.pptx`; check text fits, facts are correct, and quiz quality.
 - P2: `ollama pull nomic-embed-text`; `nih-reporter atlas add results_mm/summaries/ && nih-reporter atlas build`;
   open `atlas/network.html`; click nodes; run Matchmaker on a second aims page and add it
@@ -259,7 +263,7 @@ module_name), `build.json` (params, counts, modularity), and **`{atlas}/network.
 ## 8. Open questions / risks
 - With 7 officers, modules are trivial; this needs ~20+ to be informative (grow it via several aims pages).
 - Spearman on embedding dimensions is unusual; keep cosine alongside and compare once n is larger.
-- Chromium on the server needs a one-time `playwright install chromium` (or set `PLAYWRIGHT_CHROMIUM`).
+- Chromium is downloaded into the conda env by `nih-reporter setup` (needs internet once).
 - Card text length vs fixed size: clamp in CSS; tune the prompt limits after the first server look.
 
 ## 9. Progress log
@@ -267,3 +271,4 @@ module_name), `build.json` (params, counts, modularity), and **`{atlas}/network.
 - 2026-12-04: P1.1 (tests/conftest.py FakeOllama with flashcard + /api/embed; tests/data/summary_po.json) and P1.2 (prompt) done. Next: P1.3.
 - 2026-12-04: P1.3–P1.6 done in nih_reporter/cards.py (build_card, svg charts, card_fragment/page/document, render_cards via Playwright, build_deck). Worst-case content checked visually at 1920x1080: fits. Next: P1.7 Snakefile.
 - 2026-12-04: P1.7–P1.11 done: Snakefile card_content/card_render/card_deck (card rules constrained to po_/opp_/txt_/group_ ids to avoid deck.pdf ambiguity); render_cards runs on a worker thread when an asyncio loop is running (Snakemake 9 run: blocks); `nih-reporter cards`; tests/test_cards.py (10); README Flashcards. Phase 1 complete -> PR. Next: Phase 2 (P2.1) after the user's server test.
+- 2026-12-04: Phase 1 revisions (user feedback): all software in environment.yml (conda-forge `playwright-python` — NOT `playwright`, which is the Node CLI — plus Chromium's libs; networkx added for P2); nih_reporter/browser.py installs Chromium into $CONDA_PREFIX/share/playwright-browsers on demand, falls back to env libs; `nih-reporter setup`; `run` pre-flight check. Text fitting: FIT_JS measures each .fit area and shrinks font until all lines fit (no mid-sentence clamps); Inter font embedded (assets/fonts, OFL). 66 tests pass; full e2e (matchmaker→cards) 37/37.

@@ -15,11 +15,9 @@ The same HTML fragment (``card_fragment``) is reused by the officer network view
 
 from __future__ import annotations
 
-import glob
 import html
 import json
 import logging
-import os
 import re
 from datetime import datetime, timezone
 from pathlib import Path
@@ -167,18 +165,18 @@ def _str_list(v: Any) -> list[str]:
 def validate_content(raw: dict[str, Any], known_ids: set[str]) -> tuple[dict[str, Any], list[str]]:
     """Coerce the model's reply into the card schema; trim over-long lists.
     Returns (content, grant IDs cited that are not in the portfolio)."""
-    content: dict[str, Any] = {"focus": _words(" ".join(str(raw.get("focus") or "").split()), 30)}
+    content: dict[str, Any] = {"focus": _words(" ".join(str(raw.get("focus") or "").split()), 45)}
     for key in ("core_questions", "models_approaches", "themes"):
         content[key] = _str_list(raw.get(key))[:LIMITS[key][1]]
     examples = []
     for e in raw.get("example_grants") or []:
         if isinstance(e, dict) and e.get("id"):
-            examples.append({"id": str(e["id"]).strip(), "title": _words(e.get("title") or "", 12),
-                             "why": _words(e.get("why") or "", 14)})
+            examples.append({"id": str(e["id"]).strip(), "title": _words(e.get("title") or "", 20),
+                             "why": _words(e.get("why") or "", 25)})
     quiz = []
     for q in raw.get("quiz") or []:
         if isinstance(q, dict) and q.get("q") and q.get("a"):
-            quiz.append({"q": " ".join(str(q["q"]).split()), "a": _words(q["a"], 14)})
+            quiz.append({"q": " ".join(str(q["q"]).split()), "a": _words(q["a"], 30)})
     content["quiz"] = quiz[:LIMITS["quiz"][1]]
 
     cited = set(GRANT_ID_RE.findall(json.dumps(raw)))
@@ -301,55 +299,103 @@ def svg_timeline(years: dict[str, int], soon_year: int, width: int = 700, height
 
 # ------------------------------------------------------------------ HTML
 
+ASSETS = Path(__file__).resolve().parent / "assets"
+
+
+def _font_css() -> str:
+    """The card font (Inter, OFL) embedded as base64 so every machine measures
+    and wraps text identically, with no system fonts needed."""
+    import base64
+
+    faces = [("inter-latin-wght-normal.woff2",
+              "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,"
+              "U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"),
+             ("inter-latin-ext-wght-normal.woff2",
+              "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,"
+              "U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,"
+              "U+2C60-2C7F,U+A720-A7FF")]
+    out = []
+    for fname, rng in faces:
+        path = ASSETS / "fonts" / fname
+        if path.exists():
+            b64 = base64.b64encode(path.read_bytes()).decode()
+            out.append(f"@font-face{{font-family:'NRInter';font-style:normal;font-display:block;"
+                       f"font-weight:100 900;src:url(data:font/woff2;base64,{b64}) format('woff2');"
+                       f"unicode-range:{rng}}}")
+    return "\n".join(out)
+
+
+FONT_CSS = _font_css()
+
+# Each text area marked .fit gets the largest font size (between data-max and
+# data-min px) at which ALL of its text fits its box: the browser measures the
+# wrapped lines, so sentences are never cut off. Only if the text still doesn't
+# fit at data-min is it marked .clamped (and reported by render_cards).
+FIT_JS = r"""
+function nrFit(root){
+  var els=(root||document).querySelectorAll('.nrcard .fit'), clamped=[];
+  els.forEach(function(el){
+    var max=+el.dataset.max, min=+el.dataset.min, s=max;
+    el.classList.remove('clamped'); el.style.fontSize=s+'px';
+    function over(){return el.scrollHeight>el.clientHeight+1||el.scrollWidth>el.clientWidth+1;}
+    while(over()&&s>min){s=Math.max(min,s-0.5); el.style.fontSize=s+'px';}
+    el.dataset.fitted=s;
+    if(over()){el.classList.add('clamped'); clamped.push(el.dataset.field||'?');}
+  });
+  return clamped;
+}
+"""
+
 CARD_CSS = """
 .nrcard{box-sizing:border-box;width:1920px;height:1080px;overflow:hidden;position:relative;
- font-family:Inter,"Helvetica Neue",Arial,"DejaVu Sans",sans-serif;color:#0f172a;background:#ffffff;
+ font-family:NRInter,Inter,"Helvetica Neue",Arial,"DejaVu Sans",sans-serif;color:#0f172a;background:#ffffff;
  display:flex;flex-direction:column;-webkit-font-smoothing:antialiased}
+.nrcard .stat b,.nrcard .chart text{font-feature-settings:"tnum" 1}
 .nrcard *{box-sizing:border-box}
-.nrcard .band{background:linear-gradient(90deg,#1e3a8a,#2563eb);color:#fff;padding:44px 72px 36px}
-.nrcard .kind{font-size:24px;letter-spacing:.14em;text-transform:uppercase;opacity:.8;margin:0 0 6px}
-.nrcard .name{font-size:76px;font-weight:800;line-height:1.05;margin:0}
-.nrcard .sub{font-size:32px;margin:10px 0 0;opacity:.92}
-.nrcard .body{flex:1;display:flex;gap:56px;padding:44px 72px 0;min-height:0}
-.nrcard .col{flex:1;min-width:0;display:flex;flex-direction:column;min-height:0;overflow:hidden}
-.nrcard h3{font-size:24px;letter-spacing:.12em;text-transform:uppercase;color:#2563eb;margin:0 0 14px}
-.nrcard .stats{display:flex;gap:24px;margin-bottom:34px}
-.nrcard .stat{flex:1;background:#f1f5f9;border-radius:20px;padding:22px 26px}
-.nrcard .stat b{display:block;font-size:56px;font-weight:800;line-height:1.1}
+.nrcard .fit{overflow:hidden;min-height:0;min-width:0}
+.nrcard .band{background:linear-gradient(90deg,#1e3a8a,#2563eb);color:#fff;padding:40px 72px 30px;
+ height:244px;flex:none;display:flex;flex-direction:column}
+.nrcard .kind{font-size:24px;letter-spacing:.14em;text-transform:uppercase;opacity:.8;margin:0 0 4px;flex:none}
+.nrcard .name{font-weight:800;line-height:1.08;margin:0}
+.nrcard .band .name.fit{height:96px;flex:none}
+.nrcard .sub{font-size:30px;margin:10px 0 0;opacity:.92;flex:none;white-space:nowrap;overflow:hidden;
+ text-overflow:ellipsis}
+.nrcard .body{flex:1;display:flex;gap:56px;padding:40px 72px 0;min-height:0}
+.nrcard .col{flex:1;min-width:0;display:flex;flex-direction:column;min-height:0}
+.nrcard .col > .fit{flex:1 1 auto}
+.nrcard h3{font-size:24px;letter-spacing:.12em;text-transform:uppercase;color:#2563eb;margin:0 0 14px;flex:none}
+.nrcard .stats{display:flex;gap:24px;margin-bottom:30px;flex:none}
+.nrcard .stat{flex:1;background:#f1f5f9;border-radius:20px;padding:20px 26px}
+.nrcard .stat b{display:block;font-size:54px;font-weight:800;line-height:1.1}
 .nrcard .stat span{font-size:24px;color:#475569}
+.nrcard .chart{flex:none}
 .nrcard .chart .lbl{font-size:24px;fill:#334155}
 .nrcard .chart .val{font-size:24px;font-weight:700;fill:#0f172a}
-.nrcard .orgs{font-size:26px;color:#334155;line-height:1.45;margin:0;padding-left:28px}
-.nrcard .cue{margin:auto 72px 56px;border:4px dashed #93c5fd;border-radius:28px;padding:34px 44px;
- font-size:52px;font-weight:700;color:#1e3a8a;text-align:center;background:#eff6ff}
+.nrcard .orgs{color:#334155;line-height:1.4;margin:0;padding-left:1.1em}
+.nrcard .cue{margin:auto 72px 56px;border:4px dashed #93c5fd;border-radius:28px;padding:30px 44px;
+ font-size:52px;font-weight:700;color:#1e3a8a;text-align:center;background:#eff6ff;flex:none}
 .nrcard .cue small{display:block;font-size:28px;font-weight:500;color:#475569;margin-top:10px}
-.nrcard.back .band{padding:26px 72px 22px}
-.nrcard.back .name{font-size:46px}
-.nrcard .focus{font-size:28px;line-height:1.3;margin:8px 0 0;font-weight:500;display:-webkit-box;
- -webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.nrcard.back .body{padding-top:28px;gap:48px;overflow:hidden}
-.nrcard ol,.nrcard ul.plain{margin:0;padding-left:34px;font-size:24px;line-height:1.28}
-.nrcard ol li,.nrcard ul.plain li{margin-bottom:10px}
-.nrcard .clamp3{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.nrcard .chips{display:flex;flex-wrap:wrap;gap:10px;align-content:flex-start}
-.nrcard .chip{font-size:22px;padding:6px 16px;border-radius:999px;background:#ccfbf1;color:#115e59;
- font-weight:600;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nrcard.back .band{padding:24px 72px 20px;height:196px}
+.nrcard.back .name{font-size:46px;flex:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nrcard .focus{line-height:1.3;margin:8px 0 0;font-weight:500;flex:1 1 auto}
+.nrcard.back .body{padding-top:26px;gap:48px}
+.nrcard ol{margin:0;padding-left:1.4em;line-height:1.3}
+.nrcard ol li{margin-bottom:.45em}
+.nrcard .chips{display:flex;flex-wrap:wrap;gap:.42em;align-content:flex-start}
+.nrcard .chip{font-size:1em;line-height:1.25;padding:.28em .72em;border-radius:1em;background:#ccfbf1;
+ color:#115e59;font-weight:600;max-width:100%}
 .nrcard .chip.theme{background:#ede9fe;color:#5b21b6}
 .nrcard .lower{display:flex;gap:48px;padding:18px 72px 0;height:372px;flex:none;
  border-top:2px solid #e2e8f0;margin:0 0 50px}
-.nrcard .lower .col{flex:1}
 .nrcard .lower .col.q{flex:1.3}
-.nrcard .ex{font-size:22px;line-height:1.3;margin:0 0 12px;display:-webkit-box;-webkit-line-clamp:2;
- -webkit-box-orient:vertical;overflow:hidden}
-.nrcard .ex code{font-family:"DejaVu Sans Mono",monospace;font-size:22px;background:#f1f5f9;
- padding:2px 8px;border-radius:6px;color:#1e3a8a}
-.nrcard .quiz{display:grid;grid-template-columns:1fr;gap:10px}
-.nrcard .qa{font-size:21px;line-height:1.28;display:-webkit-box;-webkit-line-clamp:2;
- -webkit-box-orient:vertical;overflow:hidden}
+.nrcard .ex{line-height:1.3;margin:0 0 .55em}
+.nrcard .ex .id{font-weight:700;background:#f1f5f9;padding:.05em .35em;border-radius:.3em;color:#1e3a8a}
+.nrcard .qa{line-height:1.28;margin:0 0 .5em}
 .nrcard .qa b{color:#7c3aed}
-.nrcard .foot{position:absolute;left:72px;right:72px;bottom:20px;font-size:18px;color:#94a3b8;
- display:flex;justify-content:space-between}
+.nrcard .foot{position:absolute;left:72px;right:72px;bottom:18px;font-size:18px;color:#94a3b8;
+ display:flex;justify-content:space-between;gap:24px}
 .nrcard .warn{color:#b45309}
+.nrcard .clamped{box-shadow:inset 0 -14px 10px -10px rgba(180,83,9,.6)}
 """
 
 
@@ -360,7 +406,8 @@ def _front(card: dict[str, Any]) -> str:
     orgs = "".join(f"<li>{_esc(x)}</li>" for x in f.get("top_organizations") or [])
     who = "this officer" if card.get("kind") == "program_officer" else "this portfolio"
     return f"""
-<div class="band"><p class="kind">{_esc(kind)}</p><p class="name">{_esc(o.get('name'))}</p>
+<div class="band"><p class="kind">{_esc(kind)}</p>
+<div class="name fit" data-max="76" data-min="44" data-field="name">{_esc(o.get('name'))}</div>
 <p class="sub">{_esc(sub)}</p></div>
 <div class="body">
  <div class="col">
@@ -373,7 +420,8 @@ def _front(card: dict[str, Any]) -> str:
  </div>
  <div class="col">
   <h3>Project end years</h3>{svg_timeline(f.get('project_end_years') or {}, f.get('ending_by_year') or 0, width=820, height=230)}
-  <h3 style="margin-top:22px">Top organizations</h3><ul class="orgs">{orgs}</ul>
+  <h3 style="margin-top:20px">Top organizations</h3>
+  <div class="fit" data-max="26" data-min="17" data-field="organizations"><ul class="orgs">{orgs}</ul></div>
  </div>
 </div>
 <div class="cue">What does {who} fund?<small>Core questions · models &amp; approaches · themes</small></div>
@@ -383,13 +431,13 @@ def _front(card: dict[str, Any]) -> str:
 
 def _back(card: dict[str, Any]) -> str:
     o, c = card["officer"], card["content"]
-    qs = "".join(f'<li><span class="clamp3">{_esc(q)}</span></li>' for q in c.get("core_questions") or [])
+    qs = "".join(f"<li>{_esc(q)}</li>" for q in c.get("core_questions") or [])
     models = "".join(f'<span class="chip">{_esc(m)}</span>' for m in c.get("models_approaches") or [])
     themes = "".join(f'<span class="chip theme">{_esc(t)}</span>' for t in c.get("themes") or [])
-    ex = "".join(f'<p class="ex"><code>{_esc(e["id"])}</code> {_esc(e.get("full_title") or e.get("title"))}'
+    ex = "".join(f'<p class="ex"><span class="id">{_esc(e["id"])}</span> {_esc(e.get("full_title") or e.get("title"))}'
                  f'{" — <i>" + _esc(e.get("why")) + "</i>" if e.get("why") else ""}</p>'
                  for e in c.get("example_grants") or [])
-    quiz = "".join(f'<div class="qa"><b>Q</b> {_esc(q["q"])} &nbsp;<b>A</b> {_esc(q["a"])}</div>'
+    quiz = "".join(f'<p class="qa"><b>Q</b> {_esc(q["q"])} &nbsp;<b>A</b> {_esc(q["a"])}</p>'
                    for q in c.get("quiz") or [])
     src = card.get("source") or {}
     warn = ""
@@ -397,15 +445,21 @@ def _back(card: dict[str, Any]) -> str:
         warn = (f'<span class="warn">⚠ model cited IDs not in this portfolio: '
                 f'{_esc(", ".join(card["cited_ids_not_in_portfolio"]))}</span>')
     return f"""
-<div class="band"><p class="name">{_esc(o.get('name'))}</p><p class="focus">{_esc(c.get('focus'))}</p></div>
+<div class="band"><p class="name">{_esc(o.get('name'))}</p>
+<div class="focus fit" data-max="30" data-min="20" data-field="focus">{_esc(c.get('focus'))}</div></div>
 <div class="body">
- <div class="col" style="flex:1.25"><h3>Core questions</h3><ol>{qs}</ol></div>
- <div class="col"><h3>Models &amp; approaches</h3><div class="chips">{models}</div></div>
- <div class="col" style="flex:.8"><h3>Themes</h3><div class="chips">{themes}</div></div>
+ <div class="col" style="flex:1.25"><h3>Core questions</h3>
+  <div class="fit" data-max="28" data-min="17" data-field="core_questions"><ol>{qs}</ol></div></div>
+ <div class="col"><h3>Models &amp; approaches</h3>
+  <div class="fit" data-max="25" data-min="16" data-field="models_approaches"><div class="chips">{models}</div></div></div>
+ <div class="col" style="flex:.8"><h3>Themes</h3>
+  <div class="fit" data-max="25" data-min="16" data-field="themes"><div class="chips">{themes}</div></div></div>
 </div>
 <div class="lower">
- <div class="col"><h3>Example grants</h3>{ex}</div>
- <div class="col q"><h3>Quiz yourself</h3><div class="quiz">{quiz}</div></div>
+ <div class="col"><h3>Example grants</h3>
+  <div class="fit" data-max="24" data-min="15" data-field="example_grants">{ex}</div></div>
+ <div class="col q"><h3>Quiz yourself</h3>
+  <div class="fit" data-max="24" data-min="15" data-field="quiz">{quiz}</div></div>
 </div>
 <div class="foot"><span>{warn or 'Generated by ' + _esc(src.get('model')) + ' from the portfolio summary; check against the grants.'}</span>
 <span>{_esc((src.get('generated_at') or '')[:10])}</span></div>
@@ -413,7 +467,8 @@ def _back(card: dict[str, Any]) -> str:
 
 
 def card_fragment(card: dict[str, Any], side: str) -> str:
-    """One side of the card as a self-contained <div> (needs CARD_CSS)."""
+    """One side of the card as a self-contained <div> (needs CARD_CSS, FONT_CSS and
+    FIT_JS's nrFit() to size the text)."""
     inner = _front(card) if side == "front" else _back(card)
     return f'<div class="nrcard {side}">{inner}</div>'
 
@@ -422,11 +477,13 @@ def _page(body: str, size: tuple[int, int]) -> str:
     w, h = size
     scale = min(w / 1920, h / 1080)
     return f"""<!doctype html><html><head><meta charset="utf-8"><style>
+{FONT_CSS}
 html,body{{margin:0;padding:0;background:#fff}}
 @page{{size:{w}px {h}px;margin:0}}
 .pg{{width:{w}px;height:{h}px;overflow:hidden;page-break-after:always}}
 .pg .nrcard{{transform:scale({scale});transform-origin:0 0}}
-{CARD_CSS}</style></head><body>{body}</body></html>"""
+{CARD_CSS}</style><script>{FIT_JS}</script></head><body>{body}
+<script>document.fonts.ready.then(function(){{nrFit();}});</script></body></html>"""
 
 
 def card_page(card: dict[str, Any], side: str, size: tuple[int, int] = DEFAULT_SIZE) -> str:
@@ -440,19 +497,16 @@ def card_document(card: dict[str, Any], size: tuple[int, int] = DEFAULT_SIZE) ->
 
 # ------------------------------------------------------------------ rendering
 
-def chromium_path() -> str | None:
-    """A Chromium to use: $PLAYWRIGHT_CHROMIUM, a preinstalled /opt/pw-browsers build,
-    or None (Playwright's own, installed with `playwright install chromium`)."""
-    env = os.environ.get("PLAYWRIGHT_CHROMIUM")
-    if env:
-        return env
-    found = sorted(glob.glob("/opt/pw-browsers/chromium-*/chrome-linux*/chrome"))
-    return found[-1] if found else None
+FIT_NOW = "async () => { await document.fonts.ready; return nrFit(); }"
 
 
 def render_cards(cards: Iterable[tuple[dict[str, Any], str | Path]],
-                 size: tuple[int, int] = DEFAULT_SIZE) -> list[dict[str, Path]]:
+                 size: tuple[int, int] = DEFAULT_SIZE) -> list[dict[str, Any]]:
     """Render each (card, output stem) to {stem}_front.png, {stem}_back.png, {stem}.pdf.
+
+    Text is fitted to its box before each capture (see FIT_JS). Returns one dict per
+    card with the file paths and ``clamped`` (fields that still didn't fit at the
+    minimum font size; normally empty).
 
     Playwright's sync API refuses to run inside an asyncio event loop (Snakemake runs
     `run:` blocks inside one), so in that case the rendering happens on a worker thread.
@@ -470,36 +524,40 @@ def render_cards(cards: Iterable[tuple[dict[str, Any], str | Path]],
 
 
 def _render_cards(cards: list[tuple[dict[str, Any], str | Path]],
-                  size: tuple[int, int]) -> list[dict[str, Path]]:
+                  size: tuple[int, int]) -> list[dict[str, Any]]:
+    from . import browser as nrbrowser
+
     try:
-        from playwright.sync_api import Error as PWError
         from playwright.sync_api import sync_playwright
     except ImportError as err:
-        raise CardError("Rendering cards needs Playwright: pip install playwright && "
-                        "playwright install chromium") from err
+        raise CardError("Rendering cards needs Playwright: conda install -c conda-forge playwright "
+                        "(it is in environment.yml)") from err
     w, h = size
     out = []
     with sync_playwright() as p:
         try:
-            exe = chromium_path()
-            browser = p.chromium.launch(**({"executable_path": exe} if exe else {}))
-        except PWError as err:
-            raise CardError(f"Could not start Chromium ({err}). Run `playwright install chromium`, "
-                            "or set PLAYWRIGHT_CHROMIUM to a Chrome/Chromium binary.") from err
-        page = browser.new_page(viewport={"width": w, "height": h})
+            br = nrbrowser.launch(p)
+        except nrbrowser.BrowserError as err:
+            raise CardError(str(err)) from err
+        page = br.new_page(viewport={"width": w, "height": h})
         for card, stem in cards:
             stem = Path(stem)
             stem.parent.mkdir(parents=True, exist_ok=True)
-            files = {}
+            files: dict[str, Any] = {"clamped": []}
             for side in ("front", "back"):
                 page.set_content(card_page(card, side, size), wait_until="load")
+                files["clamped"] += [f"{side}:{f}" for f in page.evaluate(FIT_NOW)]
                 files[side] = stem.parent / f"{stem.name}_{side}.png"
                 page.screenshot(path=str(files[side]), clip={"x": 0, "y": 0, "width": w, "height": h})
             page.set_content(card_document(card, size), wait_until="load")
+            page.evaluate(FIT_NOW)
             files["pdf"] = stem.parent / f"{stem.name}.pdf"
             page.pdf(path=str(files["pdf"]), width=f"{w}px", height=f"{h}px", print_background=True)
+            if files["clamped"]:
+                log.warning("Card %s: text still too long at the smallest font size in %s",
+                            card.get("portfolio_id"), ", ".join(files["clamped"]))
             out.append(files)
-        browser.close()
+        br.close()
     return out
 
 

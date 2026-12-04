@@ -7,13 +7,21 @@ Answers:
   POST /api/embed  deterministic vectors derived from a hash of each input text
 """
 
+import glob
 import hashlib
 import json
+import os
 import re
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
+
+# In containers that ship a Chromium (e.g. /opt/pw-browsers), use it directly so tests
+# never try to download one.
+_pre = sorted(glob.glob("/opt/pw-browsers/chromium-*/chrome-linux*/chrome"))
+if _pre and "PLAYWRIGHT_CHROMIUM" not in os.environ:
+    os.environ["PLAYWRIGHT_CHROMIUM"] = _pre[-1]
 
 GRANT_ID = re.compile(r"\b[A-Z][A-Z0-9]{2}[A-Z]{2}\d{6}\b")
 

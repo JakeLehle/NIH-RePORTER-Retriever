@@ -30,18 +30,24 @@ text search for its name, rolled up into one combined portfolio).
 
 ## Install
 
-```bash
-conda env create -f environment.yml     # or: pip install -e ".[test]"
-conda activate nih-reporter
+Everything lives in one conda env (`environment.yml`): Snakemake, the Python packages,
+Playwright and the system libraries its headless Chromium needs. To rebuild cleanly:
 
-# For Phase 2 - install Ollama from https://ollama.com, then:
+```bash
+conda env remove -n nih-reporter               # if it exists
+conda env create -f environment.yml
+conda activate nih-reporter
+nih-reporter setup     # one-time: downloads headless Chromium INTO this env and checks it starts
+
+# Summaries use Ollama (installed and run separately, https://ollama.com):
 ollama pull llama3.1:8b                  # or any model; set summarize.ollama.model in config.yaml
 nih-reporter models                      # installed models + the one the config will use
 ollama serve                             # if not already running as a service
-
-# For flashcards - a headless browser renders them (one-time):
-playwright install chromium
 ```
+
+The browser goes to `$CONDA_PREFIX/share/playwright-browsers`, so removing the env
+removes it too. If you skip `nih-reporter setup`, the first card render does the same
+download; `nih-reporter run` also checks the renderer before starting when cards are on.
 
 ## Quick start
 
@@ -362,8 +368,14 @@ nih-reporter cards results/summaries/ --include program_officer,opportunity
 
 In a pipeline run, cards are made after the summaries when `cards.enabled: true`
 (default). Settings: `cards.include` (portfolio kinds), `cards.size`, `cards.deck`,
-`cards.prompt`. Rendering uses Playwright with Chromium (`playwright install chromium`
-once; or set `PLAYWRIGHT_CHROMIUM` to an existing Chrome/Chromium binary).
+`cards.prompt`. Rendering uses Playwright's headless Chromium inside the conda env
+(`nih-reporter setup`); to use another Chrome/Chromium binary, set `PLAYWRIGHT_CHROMIUM`.
+
+**Text always fits.** Each text area (focus, questions, approaches, themes, examples,
+quiz, name) is measured in the browser: it starts at its largest font size and steps down
+until every wrapped line fits its box, so sentences are never cut off. The card font
+(Inter, bundled) is embedded, so text wraps the same on every machine. If text could not
+fit even at the smallest size, the run logs which field.
 
 ## Notes on the data
 

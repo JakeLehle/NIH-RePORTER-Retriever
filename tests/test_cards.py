@@ -25,11 +25,9 @@ def _png_size(path):
 
 
 def _can_render():
+    from nih_reporter import browser
     try:
-        from playwright.sync_api import sync_playwright
-        with sync_playwright() as p:
-            exe = cards.chromium_path()
-            p.chromium.launch(**({"executable_path": exe} if exe else {})).close()
+        browser.check(install=False)
         return True
     except Exception:
         return False
@@ -57,7 +55,7 @@ def test_load_emails(tmp_path):
 
 def test_validate_content_trims_and_checks_ids():
     raw = {
-        "focus": " ".join(["word"] * 40),
+        "focus": " ".join(["word"] * 60),
         "core_questions": [f"q{i}" for i in range(9)],
         "models_approaches": ["a"] * 12, "themes": ["t"] * 7,
         "example_grants": [{"id": "UM1HG012010", "title": "ok", "why": "w"},
@@ -65,7 +63,7 @@ def test_validate_content_trims_and_checks_ids():
         "quiz": [{"q": "q1", "a": "a1"}, {"q": "missing answer"}],
     }
     content, unknown = cards.validate_content(raw, IDS)
-    assert len(content["focus"].split()) == 30 and content["focus"].endswith("…")
+    assert len(content["focus"].split()) == 45 and content["focus"].endswith("…")   # safety cap only
     assert len(content["core_questions"]) == 5 and len(content["models_approaches"]) == 8
     assert len(content["themes"]) == 5
     assert [e["id"] for e in content["example_grants"]] == ["UM1HG012010"]   # fake ID dropped
@@ -165,3 +163,41 @@ def test_render_inside_event_loop(tmp_path, ollama):
 
     files = asyncio.run(inside())[0]
     assert _png_size(files["front"]) == (1920, 1080)
+
+
+LONG_Q = ("How do combinations of noncoding regulatory variants across distal enhancers jointly "
+          "alter gene expression in differentiating human cells?")
+
+
+@needs_browser
+def test_text_fits_without_cutting_sentences(tmp_path, ollama):
+    """Worst case allowed by the prompt: 5 x 18-word questions, 8 approaches, 5 long
+    quiz items, a long focus - everything must fit (smaller font, nothing cut)."""
+    FakeOllama.card_override = {
+        "focus": "Functional genomics of noncoding variation, enhancer–gene regulation, 3D genome "
+                 "structure and predictive models of variant effects across development and disease",
+        "core_questions": [LONG_Q] * 5,
+        "models_approaches": ["massively parallel reporter assays", "CRISPR interference screens",
+                              "single-cell multiome profiling", "iPSC-derived cardiomyocytes",
+                              "base editing in primary cells", "Hi-C / Micro-C conformation",
+                              "deep learning sequence models", "mouse knock-in models"],
+        "quiz": [{"q": "Which high-throughput assay measures the regulatory activity of thousands "
+                       "of candidate enhancers at once?", "a": "MPRA in iPSC-derived cells"}] * 5,
+    }
+    card = _card(ollama)
+    card["officer"]["name"] = "Alexandra Konstantinopoulou-Richardson de la Vega"
+    res = cards.render_cards([(card, tmp_path / "worst")])[0]
+    assert res["clamped"] == []
+
+
+@needs_browser
+def test_impossible_text_is_reported(tmp_path, ollama):
+    FakeOllama.card_override = {"core_questions": [" ".join(["word"] * 120)] * 5}
+    res = cards.render_cards([(_card(ollama), tmp_path / "x")])[0]
+    assert "back:core_questions" in res["clamped"]
+
+
+def test_card_page_embeds_font_and_fit_script(ollama):
+    page = cards.card_page(_card(ollama), "back")
+    assert "font-family:'NRInter'" in page and "data:font/woff2;base64," in page
+    assert "function nrFit" in page and 'data-field="core_questions"' in page

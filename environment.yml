@@ -1,17 +1,56 @@
+# Everything the pipeline needs, in one conda env:
+#   conda env remove -n nih-reporter            # (clean rebuild)
+#   conda env create -f environment.yml
+#   conda activate nih-reporter
+#   nih-reporter setup                          # one-time: Chromium for flashcards, installed
+#                                               # INSIDE this env (removed with it); checks it starts
+# Ollama (the local LLM server) is installed and run separately.
 name: nih-reporter
 channels:
   - conda-forge
   - bioconda
 dependencies:
   - python >=3.11,<3.13
+  - pip
+  # workflow + data
   - snakemake-minimal >=8
   - pandas >=2
   - requests
   - pyyaml
   - click
+  # documents (aims input) and decks (flashcards)
   - pypdf
   - python-docx
+  - python-pptx
+  # officer network (phase 2)
+  - networkx >=3
+  # flashcard rendering: Playwright for Python (conda-forge `playwright-python`; it
+  # pulls in the `playwright` Node.js driver and nodejs) ...
+  - playwright-python >=1.49
+  # ... and the shared libraries headless Chromium needs, so it can start even on
+  # servers without a desktop stack (used if the system's own libraries are missing)
+  - nss
+  - nspr
+  - atk-1.0
+  - at-spi2-atk
+  - at-spi2-core
+  - libcups
+  - libdrm
+  - libgbm
+  - libxkbcommon
+  - alsa-lib
+  - pango
+  - cairo
+  - dbus
+  - expat
+  - fontconfig
+  - xorg-libx11
+  - xorg-libxcomposite
+  - xorg-libxdamage
+  - xorg-libxext
+  - xorg-libxfixes
+  - xorg-libxrandr
+  # tests
   - pytest
-  - pip
   - pip:
       - -e .

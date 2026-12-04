@@ -120,7 +120,7 @@ server's A/B test found reasoning output ("thinking") was the main cost.
 ### Flashcards + officer network (plan: docs/PLAN_cards_atlas.md)
 - [x] Phase 1 in code (2026-12-04): two-sided 1920x1080 cards (PNG + PDF) per officer,
       deck.pptx + deck.pdf, `nih-reporter cards`, Snakemake card steps.
-- [ ] **On the server:** `pip install -e . && playwright install chromium`, then
+- [ ] **On the server:** rebuild the conda env from environment.yml, `nih-reporter setup`, then
       `nih-reporter cards results_mm/summaries/`; review the deck: does the text fit, are
       the facts right, are the questions/quiz useful?
 - [ ] Phase 2: officer atlas (embeddings, Spearman network, modules, `network.html` with click-to-card).

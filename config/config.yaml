@@ -102,7 +102,8 @@ summarize:
 
 # Study flashcards for each portfolio summary (needs summarize.enabled).
 # Text comes from the local model above; facts (counts, dollars, years, email) from the data.
-# Rendering needs Playwright + Chromium:  pip install playwright && playwright install chromium
+# Rendering uses Playwright + headless Chromium from the conda env (environment.yml);
+# run `nih-reporter setup` once to install/check the browser inside the env.
 cards:
   enabled: true
   include: [program_officer]        # also: opportunity, text, group

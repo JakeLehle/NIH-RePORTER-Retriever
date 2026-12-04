@@ -8,6 +8,7 @@
     nih-reporter matchmaker specific_aims.docx    # find officers for your aims (.txt/.docx/.pdf)
     nih-reporter models                           # Ollama models installed / used by the config
     nih-reporter cards results/summaries/         # flashcards (PNG/PDF) + deck.pptx
+    nih-reporter setup                            # one-time: Chromium for the cards (inside the env)
     nih-reporter summarize results/grants/po_pazin_michael.json --model llama3.1:8b
 """
 
@@ -78,6 +79,17 @@ def run(config_yaml, cores, dry_run, refresh, retrieve_only, snakemake_args):
         cmd += ["--forcerun", "fetch_query", "matchmaker"]
     if retrieve_only:
         cmd.append("retrieve")
+    cfg = yaml.safe_load(Path(config_yaml).read_text()) or {}
+    wants_cards = ((cfg.get("cards") or {}).get("enabled") and (cfg.get("summarize") or {}).get("enabled")
+                   and not retrieve_only and not dry_run)
+    if wants_cards:
+        # Fail fast (before hours of LLM work) if the card renderer can't start.
+        from .browser import BrowserError, check
+        try:
+            info = check()
+            click.echo(f"Card renderer OK: Chromium {info['browser_version']}")
+        except BrowserError as err:
+            raise click.ClickException(f"{err}\n(or set cards.enabled: false to skip flashcards)")
     cmd += list(snakemake_args)
     click.echo(" ".join(cmd))
     sys.exit(subprocess.call(cmd))
@@ -254,6 +266,27 @@ def cards_cmd(paths, config_yaml, out_dir, include, model, port, no_deck):
         raise click.ClickException(str(err))
     click.echo(f"Done: {res['cards']} card(s)" + (f", deck with {res['slides']} slides" if res.get("slides") else "")
                + f" in {out}")
+
+
+@main.command("setup", help="One-time setup check: installs headless Chromium for the flashcards inside "
+                            "the active conda env (if missing) and checks that it starts.")
+@click.option("--no-install", is_flag=True, help="Only check; don't download Chromium.")
+def setup_cmd(no_install):
+    import sys
+
+    from .browser import BrowserError, check
+    click.echo(f"Python env: {sys.prefix}")
+    try:
+        info = check(install=not no_install)
+    except BrowserError as err:
+        raise click.ClickException(str(err))
+    click.echo(f"Chromium {info['browser_version']} OK (browsers in {info['browsers_path']})")
+    try:
+        import pptx  # noqa: F401
+        click.echo("python-pptx OK")
+    except ImportError:
+        raise click.ClickException("python-pptx missing: rebuild the env from environment.yml")
+    click.echo("Ready. For the summaries and cards, also check the model: nih-reporter models")
 
 
 @main.command("models", help="List the models installed in Ollama and show which one the config will use.")
