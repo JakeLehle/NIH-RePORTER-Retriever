@@ -59,7 +59,7 @@ class FakeOllama(BaseHTTPRequestHandler):
 
     def do_GET(self):
         self._send({"models": [{"name": "fake-model:latest"}, {"name": "nothink-model:latest"},
-                               {"name": "nomic-embed-text:latest"}]})
+                               {"name": "nomic-embed-text:latest"}, {"name": "mxbai-embed-large:latest"}]})
 
     def do_POST(self):
         req = json.loads(self.rfile.read(int(self.headers["Content-Length"])))

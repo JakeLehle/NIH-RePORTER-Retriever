@@ -41,6 +41,7 @@ nih-reporter setup     # one-time: downloads headless Chromium INTO this env and
 
 # Summaries use Ollama (installed and run separately, https://ollama.com):
 ollama pull llama3.1:8b                  # or any model; set summarize.ollama.model in config.yaml
+ollama pull nomic-embed-text             # embeddings for the officer network (atlas.embed_model)
 nih-reporter models                      # installed models + the one the config will use
 ollama serve                             # if not already running as a service
 ```
@@ -250,6 +251,7 @@ results/
 │   ├── {portfolio}_back.png      1920x1080 back: focus, questions, approaches, themes, quiz
 │   ├── {portfolio}.pdf           both sides
 │   └── deck.pptx, deck.pdf       all cards, front then back, sorted by last name
+├── atlas_added/                  markers for the officer atlas steps (+ build.json)
 ├── raw/{search}.json             untouched API records + retrieval timestamp
 ├── database/                     portfolio.tsv (one row per grant), records.tsv,
 │                                 query_hits.tsv, portfolio.jsonl, nih_reporter.sqlite
@@ -377,6 +379,61 @@ until every wrapped line fits its box, so sentences are never cut off. The card 
 (Inter, bundled) is embedded, so text wraps the same on every machine. If text could not
 fit even at the smallest size, the run logs which field.
 
+## Officer network (atlas)
+
+The pipeline keeps a growing **atlas** of program officers (`atlas/` in the project, set by
+`atlas.path`), shared by every run, and builds a similarity network from it:
+
+```
+atlas/
+├── atlas.sqlite                  officers, summary versions, grant texts, embeddings, builds
+├── network.html                  interactive network: open in any browser, works offline
+└── build/
+    ├── correlation_spearman.tsv  officer × officer similarity (and correlation_cosine.tsv)
+    ├── edges.tsv                 the links drawn (Spearman ρ and cosine for each)
+    ├── modules.tsv               module of each officer
+    └── build.json                settings, counts, modularity
+```
+
+**How it works.**
+1. Each grant digest in an officer's summary (title, question, aims, approach, methods,
+   models, area) is embedded with a local Ollama embedding model (`nomic-embed-text` by
+   default); so is the summary itself.
+2. An officer's vector is the mean of their grant vectors blended with the summary vector
+   (`synthesis_weight`, default 0.25).
+3. Vectors are mean-centred across officers (otherwise the component every embedding shares
+   makes everyone look alike), then compared with **Spearman** rank correlation (cosine is
+   computed alongside and shown too).
+4. Each officer links to its `top_k` (3) most similar officers (plus any pair above
+   `min_rho`), and **Louvain** community detection groups officers into modules. Module
+   numbers are kept stable between builds as officers are added.
+
+**The viewer** (`atlas/network.html`): drag and zoom the network; colour = module, size =
+number of grants, line width = similarity. Click an officer to see **their flashcard**
+(front/back, click to enlarge), email, grant count, and their most similar officers (click
+to jump). Also: search, a module filter and legend, a similarity slider that hides weaker
+links, a heatmap of the full matrix grouped by module, and a module list.
+
+**Growing it.** The atlas is incremental: a new summary of an officer adds a version and
+embeds only grants that weren't embedded before; unchanged officers cost nothing.
+Officers from different runs (different aims pages, searches, refreshes) all go into
+the same atlas, so modules become more meaningful as it grows. They need roughly 20
+officers; with 7 they are mostly trivial.
+
+```bash
+nih-reporter atlas add results_mm/summaries/     # add/update officers, then rebuild
+nih-reporter atlas build                         # rebuild network + network.html
+nih-reporter atlas list                          # who is in it, with modules
+nih-reporter atlas remove pazin_michael          # take an officer out (then build)
+nih-reporter atlas view                          # open network.html
+```
+
+In a pipeline run with `atlas.enabled: true` (default), each officer is added after their
+card is made, and the network is rebuilt at the end. Settings: `atlas.path`,
+`embed_model`, `synthesis_weight`, `similarity`, `top_k`, `min_rho`, `resolution`
+(higher = more, smaller modules), `seed`, `center`. Changing `embed_model` re-embeds from
+the texts stored in the atlas; no re-summarising needed.
+
 ## Notes on the data
 
 * RePORTER returns one record per *application* (each fiscal year, supplement and
@@ -396,6 +453,7 @@ config/                 example config.yaml + input tables
 workflow/Snakefile      [matchmaker checkpoint] → query_spec → fetch_query → grant_file / group_grant_file
                         → check_grant_files → summarize_portfolio
                         → card_content → card_render → card_deck
+                        → atlas_add (per officer) → atlas_build
                         (+ flatten_query, build_database, reports)
 workflow/prompts/       LLM prompt templates
 nih_reporter/
@@ -409,6 +467,9 @@ nih_reporter/
   documents.py          read aims text from .txt / .docx / .pdf
   matchmaker.py         Matchmaker query, current-officer counts, cutoff selection
   cards.py              flashcard content, SVG charts, HTML template, PNG/PDF rendering, deck
+  browser.py            headless Chromium inside the conda env (install on demand, checks)
+  atlas.py              officer atlas: SQLite store, embeddings, similarity, modules, build
+  viewer.py             self-contained network.html (templates/network.html, assets/js/vis-network)
   cli.py                nih-reporter command
 tests/                  offline tests (fake RePORTER / Matchmaker responses + fake Ollama server)
 ```

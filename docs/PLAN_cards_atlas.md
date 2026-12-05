@@ -216,13 +216,13 @@ module_name), `build.json` (params, counts, modularity), and **`{atlas}/network.
       `list`, `remove PO_KEY`, `view` (prints the path and tries `webbrowser.open`). All
       take `--atlas PATH`, defaulting from the config, else `atlas/`.
 - [x] **P2.8** Deps: `networkx`. Config block `atlas:` (§4).
-- [ ] **P2.9** Tests: embed client (fake `/api/embed`), store upsert/versioning/re-embed
+- [x] **P2.9** Tests: embed client (fake `/api/embed`), store upsert/versioning/re-embed
       only on change, similarity on synthetic vectors (two planted clusters → two
       modules; centering removes the shared component), top-k edges, stable relabel, n<3,
       viewer HTML contains the data plus inlined vis-network and loads in Chromium without
       console errors (Playwright; click a node and the panel shows the card), e2e via
       Snakemake with the fake.
-- [ ] **P2.10** README "Officer network" section; CHECKLIST; PR.
+- [x] **P2.10** README "Officer network" section; CHECKLIST; PR.
 - Acceptance: `network.html` opens offline; clicking a node shows its card; adding a new
   summary later updates the atlas without re-embedding unchanged grants; modules keep their
   numbers when an unrelated officer is added.
@@ -273,3 +273,4 @@ module_name), `build.json` (params, counts, modularity), and **`{atlas}/network.
 - 2026-12-04: P1.7–P1.11 done: Snakefile card_content/card_render/card_deck (card rules constrained to po_/opp_/txt_/group_ ids to avoid deck.pdf ambiguity); render_cards runs on a worker thread when an asyncio loop is running (Snakemake 9 run: blocks); `nih-reporter cards`; tests/test_cards.py (10); README Flashcards. Phase 1 complete -> PR. Next: Phase 2 (P2.1) after the user's server test.
 - 2026-12-04: Phase 1 revisions (user feedback): all software in environment.yml (conda-forge `playwright-python` — NOT `playwright`, which is the Node CLI — plus Chromium's libs; networkx added for P2); nih_reporter/browser.py installs Chromium into $CONDA_PREFIX/share/playwright-browsers on demand, falls back to env libs; `nih-reporter setup`; `run` pre-flight check. Text fitting: FIT_JS measures each .fit area and shrinks font until all lines fit (no mid-sentence clamps); Inter font embedded (assets/fonts, OFL). 66 tests pass; full e2e (matchmaker→cards) 37/37.
 - 2026-12-05: pulled main (PR #5: browser configure() before driver spawn, _digest_cell placeholder, config_matchmaker.yaml). P2.1–P2.8 done: llm.embed/check_model; atlas.py (store, ensure_vectors, similarity/edges/modules/stabilize, build); viewer.py + templates/network.html (vis-network 9.1.9 vendored in assets/js); Snakefile atlas_add/atlas_build; `nih-reporter atlas add|build|list|remove|view`; config atlas block; also fixed `run` arg order (targets before --forcerun/--resources). Smoke test: 9 synthetic officers in 3 planted topics -> 3 modules, viewer loads with no console errors, nrSelect opens card. Next: P2.9 tests.
+- 2026-12-05: P2.9 tests/test_atlas.py (11) + browser regression test; P2.10 README 'Officer network'. 78 tests pass. Snakemake e2e: atlas_add/atlas_build added onto a cached run (4 steps), rerun = nothing to do. Phase 2 complete -> PR. Next: user's server test, then Phase 3.

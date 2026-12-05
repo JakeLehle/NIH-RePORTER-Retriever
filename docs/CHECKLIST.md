@@ -123,7 +123,12 @@ server's A/B test found reasoning output ("thinking") was the main cost.
 - [ ] **On the server:** rebuild the conda env from environment.yml, `nih-reporter setup`, then
       `nih-reporter cards results_mm/summaries/`; review the deck: does the text fit, are
       the facts right, are the questions/quiz useful?
-- [ ] Phase 2: officer atlas (embeddings, Spearman network, modules, `network.html` with click-to-card).
+- [x] Phase 1 validated on the server (2026-12-04): 7 officers, 48 jobs, cards + deck, no invented IDs.
+- [x] Phase 2 in code (2026-12-05): officer atlas (embeddings, Spearman network, Louvain
+      modules), `atlas/network.html` with click-to-card, `nih-reporter atlas ...`, Snakemake steps.
+- [ ] **On the server:** `ollama pull nomic-embed-text`; add an `atlas:` block to
+      config_matchmaker.yaml (or run `nih-reporter atlas add results_mm/summaries/`);
+      open `atlas/network.html`; grow it with officers from other aims pages.
 - [ ] Phase 3: refresh, scheduling, module names. Phase 4: AI illustrations.
 
 ### Later: speed and upkeep

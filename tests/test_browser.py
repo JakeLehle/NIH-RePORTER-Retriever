@@ -69,3 +69,26 @@ def test_no_install_when_disabled(monkeypatch):
     monkeypatch.setattr(browser, "install_chromium", lambda: pytest.fail("should not install"))
     with pytest.raises(browser.BrowserError):
         browser.launch(FakeP(["Executable doesn't exist at /x"]), install=False)
+
+
+def test_check_sets_browser_folder_before_driver_starts(monkeypatch):
+    """Regression (server fix b4f5568): the Node driver reads PLAYWRIGHT_BROWSERS_PATH when
+    sync_playwright() starts, so it must be set before that, not later in launch()."""
+    import os
+
+    import playwright.sync_api as api
+
+    seen = {}
+
+    class FakeCtx:
+        def __enter__(self):
+            seen["path"] = os.environ.get("PLAYWRIGHT_BROWSERS_PATH")
+            raise RuntimeError("stop here")
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr(api, "sync_playwright", lambda: FakeCtx())
+    with pytest.raises(RuntimeError, match="stop here"):
+        browser.check(install=False)
+    assert seen["path"] == str(browser.env_browsers_path())

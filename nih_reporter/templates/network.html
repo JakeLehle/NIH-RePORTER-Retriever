@@ -103,8 +103,20 @@ document.getElementById("meta").textContent = DATA.nodes.length + " officers · 
   " links · " + DATA.modules.length + " modules · " + (DATA.similarity === "cosine" ? "cosine" : "Spearman") +
   " on " + DATA.params.embed_model + " · built " + DATA.built_at.slice(0,10);
 
+// start each module in its own region (modules around a ring, members around their
+// module's centre) so the force layout refines groups instead of interleaving them
+var modIds = DATA.modules.map(function(m){ return m.id; }), startPos = {};
+DATA.modules.forEach(function(m, mi){
+  var R = modIds.length > 1 ? 260 + 40*modIds.length : 0, a = 2*Math.PI*mi/Math.max(1, modIds.length);
+  var cx = R*Math.cos(a), cy = R*Math.sin(a), r = 40 + 18*m.members.length;
+  m.members.forEach(function(k, j){
+    var b = 2*Math.PI*j/Math.max(1, m.members.length);
+    startPos[k] = {x: cx + (m.members.length > 1 ? r*Math.cos(b) : 0), y: cy + (m.members.length > 1 ? r*Math.sin(b) : 0)};
+  });
+});
 var nodes = new vis.DataSet(DATA.nodes.map(function(n){
   return {id:n.id, label:n.name, value:Math.max(1,n.n_grants||1), module:n.module,
+          x:(startPos[n.id]||{}).x, y:(startPos[n.id]||{}).y,
           color:{background:modColor(n.module), border:"#ffffff", highlight:{background:modColor(n.module), border:"#0f172a"}},
           title: n.name + " (" + (n.institute||"") + ")\n" + (n.n_grants||0) + " grants · Module " + n.module};
 }));
@@ -119,11 +131,11 @@ var network = new vis.Network(document.getElementById("net"), {nodes:nodes, edge
   nodes:{shape:"dot", scaling:{min:12, max:44, label:{enabled:true, min:13, max:20}},
          font:{face:"NRInter, Inter, Arial", color:"#0f172a", strokeWidth:4, strokeColor:"#ffffff"}},
   edges:{smooth:false, selectionWidth:2},
-  physics:{solver:"forceAtlas2Based", forceAtlas2Based:{gravitationalConstant:-60, springLength:120},
-           stabilization:{iterations:400}},
+  physics:{solver:"forceAtlas2Based", forceAtlas2Based:{gravitationalConstant:-45, centralGravity:0.004,
+           springLength:110, springConstant:0.06, avoidOverlap:0.6}, stabilization:{iterations:300}},
   interaction:{hover:true, tooltipDelay:120}
 });
-network.once("stabilizationIterationsDone", function(){ network.setOptions({physics:{enabled:false}}); });
+network.once("stabilizationIterationsDone", function(){ network.setOptions({physics:{enabled:false}}); network.fit(); });
 
 // ---- side panel
 var currentSide = "front";
@@ -177,7 +189,12 @@ function showPanel(id){
 function select(id){
   if(!byId[id]) return false;
   switchTab("net-tab");
-  network.selectNodes([id]); network.focus(id, {scale:1.1, animation:{duration:400}});
+  network.selectNodes([id]);
+  // only move the view if the officer is off-screen (e.g. picked from search or the heatmap)
+  var pos = network.canvasToDOM(network.getPositions([id])[id]), el = document.getElementById("net");
+  if(pos.x < 40 || pos.y < 40 || pos.x > el.clientWidth - 40 || pos.y > el.clientHeight - 40){
+    network.focus(id, {scale:network.getScale(), animation:{duration:400}});
+  }
   return showPanel(id);
 }
 window.nrSelect = select;
