@@ -33,11 +33,11 @@ def test_summarize_portfolio(tmp_path, ollama):
     assert "## Portfolio overview" in md and "R01ZZ999999" in md and "Appendix" in md
     assert len(FakeOllama.calls) == n + 1  # n digests + 1 synthesis
 
-    # second run: digests come from the cache, only the synthesis is re-run
+    # second run: digests AND the synthesis come from the cache (nothing changed)
     FakeOllama.calls = []
     summarize_portfolio(gf, out / "po_test.json", out / "po_test.md", cfg,
                         cache_dir=out / "cache", manifest=tmp_path / "grants" / "manifest.json")
-    assert len(FakeOllama.calls) == 1
+    assert len(FakeOllama.calls) == 0
 
 
 def test_summarize_in_parts(tmp_path, ollama):
@@ -125,7 +125,7 @@ def test_speed_settings_do_not_invalidate_cache(tmp_path, ollama):
     faster = {"ollama": {"model": "fake-model", "port": ollama, "think": True, "num_ctx_digest": 4096,
                          "num_predict_digest": 800, "num_ctx": 16384}, "parallel_requests": 3}
     res = summarize_portfolio(gf, tmp_path / "b.json", tmp_path / "b.md", faster, cache_dir=cache)
-    assert _digest_calls() == [] and len(_synthesis_calls()) == 1
+    assert _digest_calls() == [] and _synthesis_calls() == []   # synthesis cached too
     assert res["summary"]["timing"]["digests_from_cache"] == 3
     # a content setting (temperature) does invalidate it
     FakeOllama.calls = []
@@ -151,3 +151,26 @@ def test_digest_context_raised_for_long_grants():
     assert c.digest_ctx("sys", "x" * 30000) == 16384       # ~8.6k tokens + cap -> doubled
     assert c.digest_ctx("sys", "x" * 500000) == 32768      # never above num_ctx
     assert OllamaClient("m", num_ctx_digest=None).digest_ctx("s", "u") == 32768
+
+
+def test_synthesis_cache(tmp_path, ollama):
+    import json
+    gf = _grant_file(tmp_path)
+    cfg = {"ollama": {"model": "fake-model", "port": ollama}}
+    out, cache = tmp_path / "s", tmp_path / "cache"
+    r1 = summarize_portfolio(gf, out / "a.json", out / "a.md", cfg, cache_dir=cache)
+    assert r1["summary"]["timing"]["synthesis_from_cache"] is False
+    # new retrieval date only: synthesis reused
+    doc = json.loads(gf.read_text())
+    doc["search"]["retrieved_at"] = "2027-01-01T00:00:00+00:00"
+    gf.write_text(json.dumps(doc))
+    FakeOllama.calls = []
+    r2 = summarize_portfolio(gf, out / "b.json", out / "b.md", cfg, cache_dir=cache)
+    assert r2["summary"]["timing"]["synthesis_from_cache"] is True and FakeOllama.calls == []
+    assert r2["synthesis_markdown"] == r1["synthesis_markdown"]
+    assert "synthesis from cache" in (out / "b.md").read_text()
+    # the facts change (a grant's award): the synthesis is redone
+    doc["overview"]["total_award_latest_fy"] += 1000
+    gf.write_text(json.dumps(doc))
+    r3 = summarize_portfolio(gf, out / "c.json", out / "c.md", cfg, cache_dir=cache)
+    assert r3["summary"]["timing"]["synthesis_from_cache"] is False and len(_synthesis_calls()) == 1

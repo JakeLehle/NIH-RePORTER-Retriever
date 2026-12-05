@@ -418,7 +418,7 @@ rule card_content:
         try:
             card = cards.build_card(
                 input.summary, {"ollama": SUMMARIZE_CFG.get("ollama") or {}, "prompt": CARDS_CFG.get("prompt")},
-                emails=cards.load_emails(MM_DIR))
+                emails=cards.load_emails(MM_DIR), cache_dir=OUT / "cards" / "cache")
             pipeline.write_json(card, output[0])
         finally:
             release(h)

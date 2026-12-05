@@ -228,7 +228,7 @@ module_name), `build.json` (params, counts, modularity), and **`{atlas}/network.
   numbers when an unrelated officer is added.
 
 ### Phase 3: CLI, refresh, scheduling, module names (PR "Refresh, scheduling, module names")
-- [ ] **P3.1** Synthesis cache in `summarize.py`, keyed on (content_key, prompt digests,
+- [x] **P3.1** Synthesis cache in `summarize.py`, keyed on (content_key, prompt digests,
       digest-block hash), so a re-run with unchanged grants skips the LLM synthesis
       (Snakemake deletes outputs before rerunning, so a cache is needed).
 - [ ] **P3.2** `nih-reporter refresh CONFIG`: run with `--forcerun fetch_query matchmaker`
@@ -274,3 +274,4 @@ module_name), `build.json` (params, counts, modularity), and **`{atlas}/network.
 - 2026-12-04: Phase 1 revisions (user feedback): all software in environment.yml (conda-forge `playwright-python` — NOT `playwright`, which is the Node CLI — plus Chromium's libs; networkx added for P2); nih_reporter/browser.py installs Chromium into $CONDA_PREFIX/share/playwright-browsers on demand, falls back to env libs; `nih-reporter setup`; `run` pre-flight check. Text fitting: FIT_JS measures each .fit area and shrinks font until all lines fit (no mid-sentence clamps); Inter font embedded (assets/fonts, OFL). 66 tests pass; full e2e (matchmaker→cards) 37/37.
 - 2026-12-05: pulled main (PR #5: browser configure() before driver spawn, _digest_cell placeholder, config_matchmaker.yaml). P2.1–P2.8 done: llm.embed/check_model; atlas.py (store, ensure_vectors, similarity/edges/modules/stabilize, build); viewer.py + templates/network.html (vis-network 9.1.9 vendored in assets/js); Snakefile atlas_add/atlas_build; `nih-reporter atlas add|build|list|remove|view`; config atlas block; also fixed `run` arg order (targets before --forcerun/--resources). Smoke test: 9 synthetic officers in 3 planted topics -> 3 modules, viewer loads with no console errors, nrSelect opens card. Next: P2.9 tests.
 - 2026-12-05: P2.9 tests/test_atlas.py (11) + browser regression test; P2.10 README 'Officer network'. 78 tests pass. Snakemake e2e: atlas_add/atlas_build added onto a cached run (4 steps), rerun = nothing to do. Phase 2 complete -> PR. Next: user's server test, then Phase 3.
+- 2026-12-05: Phase 3 started (user validated phase 2 on the server: 7 officers, 3 modules, NCI immunotherapy cluster coheres, NIDCR separate). P3.1 done: synthesis cache (summaries/cache/synthesis/{pid}.json, key excludes retrieval date), card-text cache (cards/cache/{pid}.json), atlas versions keyed on summarize.content_sha (content, not file timestamps). 81 tests. Next: P3.3 module names, then P3.2 refresh.

@@ -210,3 +210,17 @@ def test_atlas_cli(tmp_path, ollama):
     assert r.exit_code == 0 and "3 officers" in r.output
     r = CliRunner().invoke(main, ["atlas", "view", "--config", str(cfg)])
     assert r.exit_code == 0 and r.output.strip().endswith("network.html")
+
+
+def test_versions_follow_content_not_timestamps(tmp_path, ollama):
+    client = _client(ollama)
+    sp = make_po_summary(tmp_path / "results", "ada_lovelace", "Ada Lovelace", "genomics")
+    with nratlas.Atlas(tmp_path / "atlas") as a:
+        a.add_summary(sp, CFG, client)
+        s = json.loads(sp.read_text())
+        s["summary"]["generated_at"] = "2027-01-01T00:00:00+00:00"      # a refresh rewrote the file
+        s["portfolio"]["retrieved_at"] = "2027-01-01T00:00:00+00:00"
+        sp.write_text(json.dumps(s))
+        r = a.add_summary(sp, CFG, client)
+        assert r["new_version"] is False and r["embedded"] == 0
+        assert a.list_officers().loc[0, "retrieved_at"].startswith("2027")

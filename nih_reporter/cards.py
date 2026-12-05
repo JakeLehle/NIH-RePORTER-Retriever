@@ -190,7 +190,7 @@ def validate_content(raw: dict[str, Any], known_ids: set[str]) -> tuple[dict[str
 
 
 def build_card(summary_path: str | Path, cfg: dict[str, Any], client: OllamaClient | None = None,
-               emails: dict[str, str] | None = None) -> dict[str, Any]:
+               emails: dict[str, str] | None = None, cache_dir: str | Path | None = None) -> dict[str, Any]:
     """Make the card JSON for one portfolio summary.
 
     cfg: {"ollama": {...}, "prompt": path} - the summarize.ollama settings are used.
@@ -214,10 +214,22 @@ def build_card(summary_path: str | Path, cfg: dict[str, Any], client: OllamaClie
 
     log.info("Card for %s with model %s", pid, client.model)
     if known:
-        try:
-            raw = client.chat_json(system, user)
-        except (LLMError, ValueError) as err:
-            raise CardError(f"Could not get card content for {pid}: {err}") from err
+        # cache the model's reply by everything it depends on (prompt text, model
+        # settings), so a refresh with an unchanged summary doesn't call the model again
+        import hashlib
+        key = hashlib.sha256(json.dumps([client.content_key(), system, user]).encode()).hexdigest()
+        cfile = Path(cache_dir) / f"{pid}.json" if cache_dir else None
+        cached = read_json(cfile) if cfile and cfile.exists() else None
+        if cached and cached.get("cache_key") == key:
+            raw = cached["reply"]
+            log.info("Card text for %s unchanged: from cache", pid)
+        else:
+            try:
+                raw = client.chat_json(system, user)
+            except (LLMError, ValueError) as err:
+                raise CardError(f"Could not get card content for {pid}: {err}") from err
+            if cfile:
+                write_json({"cache_key": key, "model": client.model, "reply": raw}, cfile)
         content, unknown = validate_content(raw, known)
     else:
         content = {"focus": "No active grants matched this search.", "core_questions": [],
@@ -612,7 +624,7 @@ def make_cards(summary_paths: list[str | Path], out_dir: str | Path, cfg: dict[s
     out = Path(out_dir)
     cards = []
     for sp in summary_paths:
-        card = build_card(sp, cfg, client=client, emails=emails)
+        card = build_card(sp, cfg, client=client, emails=emails, cache_dir=out / "cache")
         write_json(card, out / f"{card['portfolio_id']}.json")
         cards.append(card)
     size = tuple(cfg.get("size") or DEFAULT_SIZE)

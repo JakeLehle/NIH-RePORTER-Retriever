@@ -31,7 +31,6 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from .landscape import _sha256
 from .llm import OllamaClient
 from .pipeline import read_json
 
@@ -154,7 +153,10 @@ class Atlas:
         officer = (card or {}).get("officer") or {}
         name = officer.get("name") or s.get("label") or s.get("searched_for")
         institute = officer.get("institute") or next(iter(ov.get("institutes") or {}), None)
-        sha = _sha256(summary_path)
+        # versions are keyed on the summary's content, not the file: a refresh that rewrites
+        # the summary with new timestamps but the same grants and text is not a new version
+        from .summarize import content_sha
+        sha = content_sha(summary)
         now = _now()
         cur = self.con.cursor()
         row = cur.execute("SELECT version_id, summary_sha256 FROM versions WHERE po_key=? "
@@ -181,8 +183,11 @@ class Atlas:
                     (g.get("organization") or {}).get("name"), text, _sha(text)))
         else:
             version_id = row["version_id"]
-            if card:  # a newer card for the same summary
-                cur.execute("UPDATE versions SET card_json=? WHERE version_id=?", (json.dumps(card), version_id))
+            # same content: refresh the paths, retrieval date and card for this version
+            cur.execute("UPDATE versions SET summary_path=?, summary_md=?, retrieved_at=?, "
+                        "card_json=COALESCE(?, card_json) WHERE version_id=?",
+                        (str(summary_path), str(summary_path.with_suffix(".md")), s.get("retrieved_at"),
+                         json.dumps(card) if card else None, version_id))
         cur.execute(
             "INSERT INTO officers(po_key, name, institute, email, first_seen, last_updated, latest_version) "
             "VALUES(?,?,?,?,?,?,?) ON CONFLICT(po_key) DO UPDATE SET name=excluded.name, "
