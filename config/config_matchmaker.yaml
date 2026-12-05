@@ -80,3 +80,15 @@ cards:
   size: [1920, 1080]
   deck: true
   prompt: workflow/prompts/flashcard.txt
+
+atlas:
+  enabled: true
+  path: atlas                       # shared officer atlas for this project (grows across runs)
+  embed_model: nomic-embed-text     # ollama pull nomic-embed-text
+  synthesis_weight: 0.25
+  similarity: spearman
+  top_k: 3
+  min_rho: null
+  resolution: 1.0
+  seed: 42
+  center: true

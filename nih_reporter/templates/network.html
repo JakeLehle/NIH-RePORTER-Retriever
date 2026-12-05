@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
+<style>
+__FONT_CSS__
+:root{--bg:#f8fafc;--panel:#ffffff;--ink:#0f172a;--muted:#64748b;--line:#e2e8f0;--accent:#2563eb}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);
+ font-family:NRInter,Inter,"Helvetica Neue",Arial,sans-serif;font-size:14px}
+body{display:flex;flex-direction:column}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:14px;padding:10px 16px;background:var(--panel);
+ border-bottom:1px solid var(--line)}
+header h1{font-size:17px;margin:0 8px 0 0;font-weight:800}
+header .meta{color:var(--muted);font-size:13px}
+header label{color:var(--muted);font-size:13px;display:flex;align-items:center;gap:6px}
+input[type=search],select{font:inherit;padding:5px 8px;border:1px solid var(--line);border-radius:8px;background:#fff}
+input[type=range]{width:140px}
+.tabs{margin-left:auto;display:flex;gap:4px}
+.tabs button,.seg button{font:inherit;border:1px solid var(--line);background:#fff;padding:5px 12px;border-radius:8px;cursor:pointer}
+.tabs button.on,.seg button.on{background:var(--accent);color:#fff;border-color:var(--accent)}
+main{flex:1;min-height:0}
+.tab{height:100%;display:none}
+.tab.on{display:flex}
+#net{flex:1;min-width:0;height:100%}
+aside{width:640px;max-width:50vw;flex:none;border-left:1px solid var(--line);background:var(--panel);overflow:auto;padding:16px}
+aside .empty{color:var(--muted);margin-top:40px;text-align:center;line-height:1.6}
+aside h2{margin:0;font-size:20px}
+aside .sub{color:var(--muted);margin:4px 0 10px}
+.chip{display:inline-block;padding:2px 10px;border-radius:999px;color:#fff;font-weight:600;font-size:12px}
+.seg{display:flex;gap:4px;margin:10px 0}
+.cardwrap{width:576px;height:324px;overflow:hidden;border:1px solid var(--line);border-radius:10px;cursor:zoom-in;
+ background:#fff;max-width:100%}
+.cardwrap .nrcard{transform:scale(.3);transform-origin:0 0}
+.facts{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0}
+.facts div{background:#f1f5f9;border-radius:8px;padding:8px 10px}
+.facts b{display:block;font-size:18px}
+.facts span{color:var(--muted);font-size:12px}
+h3{font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--accent);margin:16px 0 6px}
+.nb{display:flex;align-items:center;gap:8px;padding:4px 0;cursor:pointer}
+.nb:hover .nm{text-decoration:underline}
+.nb .bar{height:8px;border-radius:4px;background:var(--accent);opacity:.7}
+.nb .v{color:var(--muted);font-variant-numeric:tabular-nums;width:128px;flex:none;font-size:12px;white-space:nowrap}
+.nb .nm{flex:1}
+a{color:var(--accent)}
+#heat{overflow:auto;padding:16px;flex:1}
+#heat table{border-collapse:collapse;font-size:11px}
+#heat td{width:22px;height:22px;padding:0;border:1px solid #fff}
+#heat th{font-weight:500;white-space:nowrap;padding:0 6px;text-align:right;color:var(--muted)}
+#heat thead th{writing-mode:vertical-rl;transform:rotate(180deg);text-align:left;height:150px;vertical-align:bottom}
+#heat .sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px}
+#mods{overflow:auto;padding:16px;flex:1;display:block}
+.mod{background:#fff;border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin-bottom:12px}
+.mod h4{margin:0 0 6px;font-size:15px}
+.mod span.o{display:inline-block;margin:3px 8px 3px 0;cursor:pointer;color:var(--accent)}
+#legend{position:absolute;left:12px;bottom:12px;background:rgba(255,255,255,.92);border:1px solid var(--line);
+ border-radius:10px;padding:8px 10px;font-size:12px;max-height:40vh;overflow:auto}
+#legend div{cursor:pointer;padding:2px 0}
+#legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:middle}
+#modal{position:fixed;inset:0;background:rgba(15,23,42,.6);display:none;align-items:center;justify-content:center;z-index:10}
+#modal.on{display:flex}
+#modal .box{background:#fff;border-radius:12px;overflow:hidden;position:relative}
+#modal .nrcard{transform-origin:0 0}
+.note{color:var(--muted);font-size:12px;margin-top:14px;line-height:1.5}
+__CARD_CSS__
+</style>
+<script>__FIT_JS__</script>
+<script>__VIS_JS__</script>
+</head>
+<body>
+<header>
+  <h1>Program officer network</h1>
+  <span class="meta" id="meta"></span>
+  <input type="search" id="search" list="names" placeholder="Find an officer…">
+  <datalist id="names"></datalist>
+  <label>Module <select id="modsel"><option value="">All</option></select></label>
+  <label>Min similarity <input type="range" id="thr" step="0.01"><span id="thrv"></span></label>
+  <div class="tabs"><button data-tab="net-tab" class="on">Network</button><button data-tab="heat-tab">Heatmap</button><button data-tab="mod-tab">Modules</button></div>
+</header>
+<main>
+  <section class="tab on" id="net-tab" style="position:relative">
+    <div id="net"></div>
+    <div id="legend"></div>
+    <aside id="panel"><div class="empty">Click an officer to see their flashcard,<br>neighbours and module.</div></aside>
+  </section>
+  <section class="tab" id="heat-tab"><div id="heat"></div></section>
+  <section class="tab" id="mod-tab"><div id="mods"></div></section>
+</main>
+<div id="modal"><div class="box" id="modalbox"></div></div>
+<script>
+var DATA = __DATA_JSON__;
+var PALETTE = ["#2563eb","#0d9488","#db2777","#ea580c","#7c3aed","#65a30d","#0891b2","#b45309",
+               "#dc2626","#4f46e5","#059669","#c026d3","#475569","#ca8a04"];
+function modColor(m){ return PALETTE[(m-1) % PALETTE.length]; }
+function esc(s){ return String(s==null?"":s).replace(/[&<>"]/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c];}); }
+function money(x){ if(x==null) return "n/a"; return x>=1e6 ? "$"+(x/1e6).toFixed(1)+"M" : "$"+Math.round(x/1e3)+"K"; }
+var byId = {}; DATA.nodes.forEach(function(n){ byId[n.id]=n; });
+var simKey = DATA.similarity === "cosine" ? "cosine" : "rho";
+
+document.getElementById("meta").textContent = DATA.nodes.length + " officers · " + DATA.edges.length +
+  " links · " + DATA.modules.length + " modules · " + (DATA.similarity === "cosine" ? "cosine" : "Spearman") +
+  " on " + DATA.params.embed_model + " · built " + DATA.built_at.slice(0,10);
+
+// start each module in its own region (modules around a ring, members around their
+// module's centre) so the force layout refines groups instead of interleaving them
+var modIds = DATA.modules.map(function(m){ return m.id; }), startPos = {};
+DATA.modules.forEach(function(m, mi){
+  var R = modIds.length > 1 ? 260 + 40*modIds.length : 0, a = 2*Math.PI*mi/Math.max(1, modIds.length);
+  var cx = R*Math.cos(a), cy = R*Math.sin(a), r = 40 + 18*m.members.length;
+  m.members.forEach(function(k, j){
+    var b = 2*Math.PI*j/Math.max(1, m.members.length);
+    startPos[k] = {x: cx + (m.members.length > 1 ? r*Math.cos(b) : 0), y: cy + (m.members.length > 1 ? r*Math.sin(b) : 0)};
+  });
+});
+var nodes = new vis.DataSet(DATA.nodes.map(function(n){
+  return {id:n.id, label:n.name, value:Math.max(1,n.n_grants||1), module:n.module,
+          x:(startPos[n.id]||{}).x, y:(startPos[n.id]||{}).y,
+          color:{background:modColor(n.module), border:"#ffffff", highlight:{background:modColor(n.module), border:"#0f172a"}},
+          title: n.name + " (" + (n.institute||"") + ")\n" + (n.n_grants||0) + " grants · Module " + n.module};
+}));
+var ws = DATA.edges.map(function(e){ return e[simKey]; });
+var wmin = ws.length ? Math.min.apply(null, ws) : 0, wmax = ws.length ? Math.max.apply(null, ws) : 1;
+var edges = new vis.DataSet(DATA.edges.map(function(e, i){
+  var w = e[simKey], t = wmax > wmin ? (w - wmin) / (wmax - wmin) : 1;
+  return {id:i, from:e.a, to:e.b, w:w, width:1 + 7*t, color:{color:"rgba(71,85,105,"+(0.25+0.55*t)+")"},
+          title:"Spearman ρ " + e.rho.toFixed(2) + " · cosine " + e.cosine.toFixed(2)};
+}));
+var network = new vis.Network(document.getElementById("net"), {nodes:nodes, edges:edges}, {
+  nodes:{shape:"dot", scaling:{min:12, max:44, label:{enabled:true, min:13, max:20}},
+         font:{face:"NRInter, Inter, Arial", color:"#0f172a", strokeWidth:4, strokeColor:"#ffffff"}},
+  edges:{smooth:false, selectionWidth:2},
+  physics:{solver:"forceAtlas2Based", forceAtlas2Based:{gravitationalConstant:-45, centralGravity:0.004,
+           springLength:110, springConstant:0.06, avoidOverlap:0.6}, stabilization:{iterations:300}},
+  interaction:{hover:true, tooltipDelay:120}
+});
+network.once("stabilizationIterationsDone", function(){ network.setOptions({physics:{enabled:false}}); network.fit(); });
+
+// ---- side panel
+var currentSide = "front";
+function neighbours(id){
+  var out = [];
+  DATA.order.forEach(function(k, j){
+    if(k === id) return;
+    var i = DATA.order.indexOf(id);
+    out.push({id:k, rho:DATA.matrix_rho[i][j], cos:DATA.matrix_cos[i][j]});
+  });
+  out.sort(function(a,b){ return b[simKey==="rho"?"rho":"cos"] - a[simKey==="rho"?"rho":"cos"]; });
+  return out.slice(0, 8);
+}
+function renderCard(target, n, side, scale){
+  var html = side === "front" ? n.front_html : n.back_html;
+  target.innerHTML = html;
+  var card = target.querySelector(".nrcard");
+  if(card && scale){ card.style.transform = "scale(" + scale + ")"; }
+  if(window.nrFit){ (document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve()).then(function(){ nrFit(target); }); }
+}
+function showPanel(id){
+  var n = byId[id]; if(!n) return false;
+  var p = document.getElementById("panel");
+  var nb = neighbours(id);
+  var top = nb.length ? Math.max.apply(null, nb.map(function(x){ return Math.abs(x[simKey==="rho"?"rho":"cos"]); })) || 1 : 1;
+  p.innerHTML =
+    '<h2>' + esc(n.name) + '</h2>' +
+    '<div class="sub">' + esc(n.institute || "") + (n.email ? ' · <a href="mailto:' + esc(n.email) + '">' + esc(n.email) + '</a>' : '') +
+    ' &nbsp;<span class="chip" style="background:' + modColor(n.module) + '">Module ' + n.module + '</span></div>' +
+    '<div class="seg"><button data-side="front">Front</button><button data-side="back">Back</button></div>' +
+    '<div class="cardwrap" id="cardwrap" title="Click to enlarge"></div>' +
+    '<div class="facts"><div><b>' + (n.n_grants||0) + '</b><span>active grants</span></div>' +
+    '<div><b>' + money(n.total_award) + '</b><span>latest fiscal year</span></div>' +
+    '<div><b>' + esc((n.retrieved_at||"").slice(0,10)) + '</b><span>data retrieved</span></div></div>' +
+    '<h3>Most similar officers</h3>' +
+    nb.map(function(x){ var v = x[simKey==="rho"?"rho":"cos"];
+      return '<div class="nb" data-id="' + esc(x.id) + '"><span class="v">ρ ' + x.rho.toFixed(2) + ' · cos ' + x.cos.toFixed(2) +
+             '</span><span class="bar" style="width:' + Math.max(2, 90*Math.abs(v)/top) + 'px;background:' + modColor(byId[x.id].module) + '"></span>' +
+             '<span class="nm">' + esc(byId[x.id].name) + '</span></div>'; }).join("") +
+    (n.summary_md ? '<h3>Full summary</h3><a href="' + esc(n.summary_md) + '" target="_blank">' + esc(n.summary_md) + '</a>' : '') +
+    '<div class="note">Card text is written by a local model from the portfolio summary; facts come from NIH RePORTER.</div>';
+  p.querySelectorAll(".seg button").forEach(function(b){
+    b.classList.toggle("on", b.dataset.side === currentSide);
+    b.onclick = function(){ currentSide = b.dataset.side; showPanel(id); };
+  });
+  renderCard(document.getElementById("cardwrap"), n, currentSide, 0.3);
+  document.getElementById("cardwrap").onclick = function(){ openModal(n); };
+  p.querySelectorAll(".nb").forEach(function(el){ el.onclick = function(){ select(el.dataset.id); }; });
+  return true;
+}
+function select(id){
+  if(!byId[id]) return false;
+  switchTab("net-tab");
+  network.selectNodes([id]);
+  // only move the view if the officer is off-screen (e.g. picked from search or the heatmap)
+  var pos = network.canvasToDOM(network.getPositions([id])[id]), el = document.getElementById("net");
+  if(pos.x < 40 || pos.y < 40 || pos.x > el.clientWidth - 40 || pos.y > el.clientHeight - 40){
+    network.focus(id, {scale:network.getScale(), animation:{duration:400}});
+  }
+  return showPanel(id);
+}
+window.nrSelect = select;
+network.on("selectNode", function(ev){ showPanel(ev.nodes[0]); });
+
+function openModal(n){
+  var m = document.getElementById("modal"), box = document.getElementById("modalbox");
+  var scale = Math.min((window.innerWidth*0.92)/1920, (window.innerHeight*0.92)/1080);
+  box.style.width = (1920*scale) + "px"; box.style.height = (1080*scale) + "px";
+  renderCard(box, n, currentSide, scale);
+  m.classList.add("on");
+}
+document.getElementById("modal").onclick = function(){ this.classList.remove("on"); };
+
+// ---- controls
+var thr = document.getElementById("thr");
+thr.min = Math.floor(wmin*100)/100; thr.max = Math.ceil(wmax*100)/100; thr.value = thr.min;
+function applyFilters(){
+  var t = parseFloat(thr.value), mod = document.getElementById("modsel").value;
+  document.getElementById("thrv").textContent = t.toFixed(2);
+  nodes.update(DATA.nodes.map(function(n){ return {id:n.id, hidden: mod !== "" && String(n.module) !== mod}; }));
+  edges.update(edges.get().map(function(e){
+    var hideMod = mod !== "" && (String(byId[e.from].module) !== mod || String(byId[e.to].module) !== mod);
+    return {id:e.id, hidden: e.w < t - 1e-9 || hideMod};
+  }));
+}
+thr.oninput = applyFilters;
+var modsel = document.getElementById("modsel");
+DATA.modules.forEach(function(m){ var o = document.createElement("option"); o.value = m.id;
+  o.textContent = m.name + " (" + m.members.length + ")"; modsel.appendChild(o); });
+modsel.onchange = applyFilters;
+var dl = document.getElementById("names");
+DATA.nodes.forEach(function(n){ var o = document.createElement("option"); o.value = n.name; dl.appendChild(o); });
+document.getElementById("search").onchange = function(){
+  var q = this.value.toLowerCase(), hit = DATA.nodes.filter(function(n){ return n.name.toLowerCase().indexOf(q) >= 0; })[0];
+  if(hit) select(hit.id);
+};
+document.getElementById("legend").innerHTML = DATA.modules.map(function(m){
+  return '<div data-m="' + m.id + '"><i style="background:' + modColor(m.id) + '"></i>' + esc(m.name) + ' · ' + m.members.length + '</div>';
+}).join("");
+document.querySelectorAll("#legend div").forEach(function(d){ d.onclick = function(){
+  modsel.value = modsel.value === d.dataset.m ? "" : d.dataset.m; applyFilters(); }; });
+applyFilters();
+
+function switchTab(id){
+  document.querySelectorAll(".tab").forEach(function(t){ t.classList.toggle("on", t.id === id); });
+  document.querySelectorAll(".tabs button").forEach(function(b){ b.classList.toggle("on", b.dataset.tab === id); });
+}
+document.querySelectorAll(".tabs button").forEach(function(b){ b.onclick = function(){ switchTab(b.dataset.tab); }; });
+
+// ---- heatmap (ordered by module, then name)
+(function(){
+  var M = DATA.matrix_rho, cosM = DATA.matrix_cos, order = DATA.order;
+  var idx = order.map(function(k, i){ return i; }).sort(function(a, b){
+    var na = byId[order[a]], nb2 = byId[order[b]];
+    return (na.module - nb2.module) || na.name.localeCompare(nb2.name); });
+  var vals = []; idx.forEach(function(i){ idx.forEach(function(j){ if(i!==j) vals.push(M[i][j]); }); });
+  var lim = vals.length ? Math.max(0.05, Math.max.apply(null, vals.map(Math.abs))) : 1;
+  function col(v){ var t = Math.max(-1, Math.min(1, v/lim));
+    return t >= 0 ? "rgba(220,38,38," + t.toFixed(3) + ")" : "rgba(37,99,235," + (-t).toFixed(3) + ")"; }
+  var h = '<p class="note">Spearman ρ between officers (red = more similar, blue = less; scaled to ±' + lim.toFixed(2) +
+          '). Rows and columns are grouped by module. Hover a cell for values; click a name to open the officer.</p><table><thead><tr><th></th>';
+  idx.forEach(function(j){ var n = byId[order[j]]; h += '<th><span class="sw" style="background:' + modColor(n.module) + '"></span>' + esc(n.name) + '</th>'; });
+  h += '</tr></thead><tbody>';
+  idx.forEach(function(i){ var a = byId[order[i]];
+    h += '<tr><th class="o" data-id="' + esc(a.id) + '" style="cursor:pointer"><span class="sw" style="background:' + modColor(a.module) + '"></span>' + esc(a.name) + '</th>';
+    idx.forEach(function(j){ var b = byId[order[j]];
+      h += i === j ? '<td style="background:#e2e8f0"></td>' :
+        '<td style="background:' + col(M[i][j]) + '" title="' + esc(a.name) + ' ↔ ' + esc(b.name) + ': ρ ' + M[i][j].toFixed(2) + ', cosine ' + cosM[i][j].toFixed(2) + '"></td>'; });
+    h += '</tr>'; });
+  document.getElementById("heat").innerHTML = h + '</tbody></table>';
+  document.querySelectorAll("#heat th.o").forEach(function(t){ t.onclick = function(){ select(t.dataset.id); }; });
+})();
+
+// ---- modules list
+document.getElementById("mods").innerHTML = DATA.modules.map(function(m){
+  return '<div class="mod"><h4><span class="chip" style="background:' + modColor(m.id) + '">' + esc(m.name) + '</span> &nbsp;' +
+    m.members.length + ' officer' + (m.members.length === 1 ? '' : 's') + '</h4>' +
+    m.members.map(function(k){ return '<span class="o" data-id="' + esc(k) + '">' + esc(byId[k].name) + '</span>'; }).join("") + '</div>';
+}).join("") + '<p class="note">' + esc(DATA.note || "") + '</p>';
+document.querySelectorAll("#mods span.o").forEach(function(s){ s.onclick = function(){ select(s.dataset.id); }; });
+</script>
+</body>
+</html>

@@ -9,6 +9,7 @@
     nih-reporter models                           # Ollama models installed / used by the config
     nih-reporter cards results/summaries/         # flashcards (PNG/PDF) + deck.pptx
     nih-reporter setup                            # one-time: Chromium for the cards (inside the env)
+    nih-reporter atlas add results/summaries/     # officer network + atlas/network.html
     nih-reporter summarize results/grants/po_pazin_michael.json --model llama3.1:8b
 """
 
@@ -71,14 +72,15 @@ def create_config(project_dir):
 @click.option("--retrieve-only", is_flag=True, help="Phase 1 only: retrieval and grant files, no LLM.")
 @click.argument("snakemake_args", nargs=-1, type=click.UNPROCESSED)
 def run(config_yaml, cores, dry_run, refresh, retrieve_only, snakemake_args):
-    cmd = ["snakemake", "-s", str(SNAKEFILE), "--configfile", config_yaml, "--cores", str(cores),
-           "--resources", "ollama=1"]
+    # targets go right after "snakemake": options like --forcerun / --resources take a
+    # variable number of values and would otherwise swallow them
+    cmd = ["snakemake"] + (["retrieve"] if retrieve_only else []) + [
+        "-s", str(SNAKEFILE), "--configfile", config_yaml, "--cores", str(cores)]
     if dry_run:
         cmd.append("-n")
     if refresh:
         cmd += ["--forcerun", "fetch_query", "matchmaker"]
-    if retrieve_only:
-        cmd.append("retrieve")
+    cmd += ["--resources", "ollama=1", "atlas=1"]
     cfg = yaml.safe_load(Path(config_yaml).read_text()) or {}
     wants_cards = ((cfg.get("cards") or {}).get("enabled") and (cfg.get("summarize") or {}).get("enabled")
                    and not retrieve_only and not dry_run)
@@ -287,6 +289,138 @@ def setup_cmd(no_install):
     except ImportError:
         raise click.ClickException("python-pptx missing: rebuild the env from environment.yml")
     click.echo("Ready. For the summaries and cards, also check the model: nih-reporter models")
+
+
+# ------------------------------------------------------------------ atlas
+
+def _atlas_settings(config_yaml: str | None, atlas_path: str | None, model: str | None = None,
+                    port: int | None = None) -> tuple[dict, dict, str]:
+    cfg_all = {}
+    if config_yaml and Path(config_yaml).exists():
+        cfg_all = yaml.safe_load(Path(config_yaml).read_text()) or {}
+    atlas_cfg = dict(cfg_all.get("atlas") or {})
+    ollama = dict((cfg_all.get("summarize") or {}).get("ollama") or {})
+    if model:
+        ollama["model"] = model
+    if port:
+        ollama["port"] = port
+    ollama.setdefault("model", "unused-for-embeddings")
+    path = atlas_path or atlas_cfg.get("path") or "atlas"
+    return atlas_cfg, ollama, path
+
+
+@main.group("atlas", help="The officer atlas: embeddings of officer summaries, the similarity "
+                          "network and its modules, and the interactive network.html.")
+def atlas_group():
+    pass
+
+
+_atlas_opts = [
+    click.option("--config", "config_yaml", default="config/config.yaml", show_default=True,
+                 help="Takes atlas.* and summarize.ollama.* (host/port) from this config."),
+    click.option("--atlas", "atlas_path", help="Atlas folder [default: atlas.path from the config, else atlas/]."),
+]
+
+
+def _with_atlas_opts(f):
+    for opt in reversed(_atlas_opts):
+        f = opt(f)
+    return f
+
+
+@atlas_group.command("add", help="Add officer summaries (po_*.json files or a summaries/ folder) to the "
+                                 "atlas. Unchanged grants are not re-embedded. Cards next to the "
+                                 "summaries (../cards/) are picked up automatically.")
+@click.argument("paths", nargs=-1, required=True, type=click.Path(exists=True))
+@_with_atlas_opts
+@click.option("--port", type=int, help="Override summarize.ollama.port")
+@click.option("--no-build", is_flag=True, help="Don't rebuild the network afterwards.")
+def atlas_add(paths, config_yaml, atlas_path, port, no_build):
+    from .atlas import Atlas, AtlasError, build
+    from .llm import LLMError, OllamaClient
+
+    atlas_cfg, ollama, path = _atlas_settings(config_yaml, atlas_path, port=port)
+    files = []
+    for p in map(Path, paths):
+        files += sorted(p.glob("po_*.json")) if p.is_dir() else [p]
+    if not files:
+        raise click.UsageError("No officer summaries (po_*.json) found")
+    client = OllamaClient.from_config(ollama)
+    try:
+        with Atlas(path) as store:
+            for f in files:
+                r = store.add_summary(f, atlas_cfg, client)
+                click.echo(f"{r['po_key']}: {'new version' if r['new_version'] else 'unchanged'}, "
+                           f"{r['embedded']} text(s) embedded")
+        if not no_build:
+            res = build(path, atlas_cfg, client)
+            click.echo(f"Network: {res['n_officers']} officers, {res['n_edges']} links, "
+                       f"{res['n_modules']} modules -> {res['viewer']}")
+    except (AtlasError, LLMError) as err:
+        raise click.ClickException(str(err))
+
+
+@atlas_group.command("build", help="Rebuild the similarity network, modules and network.html from "
+                                   "everything in the atlas.")
+@_with_atlas_opts
+@click.option("--port", type=int, help="Override summarize.ollama.port")
+def atlas_build(config_yaml, atlas_path, port):
+    from .atlas import AtlasError, build
+    from .llm import LLMError, OllamaClient
+
+    atlas_cfg, ollama, path = _atlas_settings(config_yaml, atlas_path, port=port)
+    try:
+        res = build(path, atlas_cfg, OllamaClient.from_config(ollama))
+    except (AtlasError, LLMError) as err:
+        raise click.ClickException(str(err))
+    mod = "n/a" if res["modularity"] is None else f"{res['modularity']:.2f}"
+    click.echo(f"{res['n_officers']} officers, {res['n_edges']} links, {res['n_modules']} modules "
+               f"(modularity {mod}) -> {res['viewer']}")
+
+
+@atlas_group.command("list", help="Officers in the atlas, with their latest data and module.")
+@_with_atlas_opts
+def atlas_list(config_yaml, atlas_path):
+    from .atlas import Atlas
+
+    _, _, path = _atlas_settings(config_yaml, atlas_path)
+    with Atlas(path) as store:
+        df = store.list_officers()
+    if df.empty:
+        click.echo(f"The atlas at {path} is empty. Add summaries with: nih-reporter atlas add <summaries/>")
+        return
+    cols = [c for c in ["po_key", "name", "institute", "n_grants", "module", "n_versions", "retrieved_at"]
+            if c in df.columns]
+    click.echo(df[cols].to_string(index=False))
+
+
+@atlas_group.command("remove", help="Remove an officer (by key, e.g. pazin_michael) from the atlas.")
+@click.argument("po_key")
+@_with_atlas_opts
+def atlas_remove(po_key, config_yaml, atlas_path):
+    from .atlas import Atlas
+
+    _, _, path = _atlas_settings(config_yaml, atlas_path)
+    with Atlas(path) as store:
+        if not store.remove(po_key):
+            raise click.ClickException(f"{po_key} is not in the atlas at {path}")
+    click.echo(f"Removed {po_key}. Rebuild the network with: nih-reporter atlas build")
+
+
+@atlas_group.command("view", help="Open network.html in a browser (or print its path).")
+@_with_atlas_opts
+def atlas_view(config_yaml, atlas_path):
+    import webbrowser
+
+    _, _, path = _atlas_settings(config_yaml, atlas_path)
+    html_path = (Path(path) / "network.html").resolve()
+    if not html_path.exists():
+        raise click.ClickException(f"No {html_path} yet: run nih-reporter atlas build")
+    click.echo(str(html_path))
+    try:
+        webbrowser.open(html_path.as_uri())
+    except Exception:
+        pass
 
 
 @main.command("models", help="List the models installed in Ollama and show which one the config will use.")

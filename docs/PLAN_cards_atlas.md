@@ -179,27 +179,27 @@ module_name), `build.json` (params, counts, modularity), and **`{atlas}/network.
   a 2-page PDF, and a deck with 2×N slides; facts match the summary; all tests pass.
 
 ### Phase 2: Atlas and network viewer (PR "Officer atlas: embeddings, Spearman network, modules, viewer")
-- [ ] **P2.1** `OllamaClient.embed(texts: list[str], model) -> list[list[float]]`
+- [x] **P2.1** `OllamaClient.embed(texts: list[str], model) -> list[list[float]]`
       (`POST /api/embed {"model", "input": [...]}` → `embeddings`; batches of 32; same
       retry policy; nomic models get the `search_document: ` prefix).
-- [ ] **P2.2** `nih_reporter/atlas.py`, store: `Atlas(path)` (creates the schema in §5),
+- [x] **P2.2** `nih_reporter/atlas.py`, store: `Atlas(path)` (creates the schema in §5),
       `add_summary(summary_path, grant_path, card_path|None, cfg, client) -> po_key`
       (officer portfolios only; upsert officer; new version only if the sha changed; embed
       grant digest texts not yet in `grant_vectors`; embed the synthesis (first ~6000
       chars, without the appendix); store the officer vector =
       normalize((1-w)·mean(grant vecs) + w·synth vec)), `list_officers()`, `remove(po_key)`.
       Digest text = title + question + aims + approach + methods + models + area.
-- [ ] **P2.3** `atlas.py`, analysis: `similarity(vectors, method)` (center by the column
+- [x] **P2.3** `atlas.py`, analysis: `similarity(vectors, method)` (center by the column
       mean across officers, then pandas `.corr(method="spearman")` on the transposed
       matrix; cosine on the centered vectors); `edges(sim, top_k, min_rho)` (undirected,
       dedup, keep weight > 0); `modules(G, resolution, seed)` (networkx
       `louvain_communities`, isolated nodes become their own modules);
       `stabilize(new, previous)` (greedy max-Jaccard relabel); `build(cfg)` writes §5
       outputs and a `builds` row. Handles n < 3 (no modules; viewer still works).
-- [ ] **P2.4** Vendor `vis-network` 9.1.9 standalone UMD
+- [x] **P2.4** Vendor `vis-network` 9.1.9 standalone UMD
       (`npm pack vis-network@9.1.9`, take `standalone/umd/vis-network.min.js`) into
       `nih_reporter/assets/` with its LICENSE; add to package data.
-- [ ] **P2.5** `nih_reporter/templates/network.html` + `atlas.render_viewer(build, out)`.
+- [x] **P2.5** `nih_reporter/templates/network.html` + `atlas.render_viewer(build, out)`.
       Inline the JS + CSS + JSON data (nodes: id, label, module, size=n_grants, title
       tooltip, card fragments front and back; edges: rho, cosine). UI: physics layout,
       colour = module, edge width = rho, rho slider (hides weaker edges), search box,
@@ -207,22 +207,22 @@ module_name), `build.json` (params, counts, modularity), and **`{atlas}/network.
       neighbours list (rho), link to the summary .md (relative path recorded in the
       version row). Heatmap tab (an SVG or HTML table of the matrix, ordered by module).
       Single file, works offline.
-- [ ] **P2.6** Snakefile: rule `atlas_add` (per officer pid; in: summary, grant file, card
+- [x] **P2.6** Snakefile: rule `atlas_add` (per officer pid; in: summary, grant file, card
       json if cards are on; out: `{out}/atlas_added/{pid}.json` marker;
       `resources: atlas=1, ollama=1`); rule `atlas_build` (in: all markers; out:
       `{out}/atlas_added/build.json`, also writing to the atlas dir). `run` passes
       `--resources ollama=1 atlas=1`. Add `atlas/` to .gitignore.
-- [ ] **P2.7** CLI group `nih-reporter atlas`: `add SUMMARIES_DIR [--config]`, `build`,
+- [x] **P2.7** CLI group `nih-reporter atlas`: `add SUMMARIES_DIR [--config]`, `build`,
       `list`, `remove PO_KEY`, `view` (prints the path and tries `webbrowser.open`). All
       take `--atlas PATH`, defaulting from the config, else `atlas/`.
-- [ ] **P2.8** Deps: `networkx`. Config block `atlas:` (§4).
-- [ ] **P2.9** Tests: embed client (fake `/api/embed`), store upsert/versioning/re-embed
+- [x] **P2.8** Deps: `networkx`. Config block `atlas:` (§4).
+- [x] **P2.9** Tests: embed client (fake `/api/embed`), store upsert/versioning/re-embed
       only on change, similarity on synthetic vectors (two planted clusters → two
       modules; centering removes the shared component), top-k edges, stable relabel, n<3,
       viewer HTML contains the data plus inlined vis-network and loads in Chromium without
       console errors (Playwright; click a node and the panel shows the card), e2e via
       Snakemake with the fake.
-- [ ] **P2.10** README "Officer network" section; CHECKLIST; PR.
+- [x] **P2.10** README "Officer network" section; CHECKLIST; PR.
 - Acceptance: `network.html` opens offline; clicking a node shows its card; adding a new
   summary later updates the atlas without re-embedding unchanged grants; modules keep their
   numbers when an unrelated officer is added.
@@ -272,3 +272,5 @@ module_name), `build.json` (params, counts, modularity), and **`{atlas}/network.
 - 2026-12-04: P1.3–P1.6 done in nih_reporter/cards.py (build_card, svg charts, card_fragment/page/document, render_cards via Playwright, build_deck). Worst-case content checked visually at 1920x1080: fits. Next: P1.7 Snakefile.
 - 2026-12-04: P1.7–P1.11 done: Snakefile card_content/card_render/card_deck (card rules constrained to po_/opp_/txt_/group_ ids to avoid deck.pdf ambiguity); render_cards runs on a worker thread when an asyncio loop is running (Snakemake 9 run: blocks); `nih-reporter cards`; tests/test_cards.py (10); README Flashcards. Phase 1 complete -> PR. Next: Phase 2 (P2.1) after the user's server test.
 - 2026-12-04: Phase 1 revisions (user feedback): all software in environment.yml (conda-forge `playwright-python` — NOT `playwright`, which is the Node CLI — plus Chromium's libs; networkx added for P2); nih_reporter/browser.py installs Chromium into $CONDA_PREFIX/share/playwright-browsers on demand, falls back to env libs; `nih-reporter setup`; `run` pre-flight check. Text fitting: FIT_JS measures each .fit area and shrinks font until all lines fit (no mid-sentence clamps); Inter font embedded (assets/fonts, OFL). 66 tests pass; full e2e (matchmaker→cards) 37/37.
+- 2026-12-05: pulled main (PR #5: browser configure() before driver spawn, _digest_cell placeholder, config_matchmaker.yaml). P2.1–P2.8 done: llm.embed/check_model; atlas.py (store, ensure_vectors, similarity/edges/modules/stabilize, build); viewer.py + templates/network.html (vis-network 9.1.9 vendored in assets/js); Snakefile atlas_add/atlas_build; `nih-reporter atlas add|build|list|remove|view`; config atlas block; also fixed `run` arg order (targets before --forcerun/--resources). Smoke test: 9 synthetic officers in 3 planted topics -> 3 modules, viewer loads with no console errors, nrSelect opens card. Next: P2.9 tests.
+- 2026-12-05: P2.9 tests/test_atlas.py (11) + browser regression test; P2.10 README 'Officer network'. 78 tests pass. Snakemake e2e: atlas_add/atlas_build added onto a cached run (4 steps), rerun = nothing to do. Phase 2 complete -> PR. Next: user's server test, then Phase 3.

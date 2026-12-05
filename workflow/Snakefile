@@ -15,6 +15,10 @@ Phase 1 - retrieval only (no AI):
 Phase 2 - summarisation with a local LLM (Ollama), if summarize.enabled:
     grants/manifest.json + grants/{portfolio}.json -> summaries/{portfolio}.md / .json
 
+Officer atlas, if atlas.enabled (needs summaries; uses cards when present):
+    summaries/po_*.json -> atlas_added/{po}.json (embeds into the shared atlas at atlas.path)
+    -> atlas_added/build.json + {atlas.path}/network.html, {atlas.path}/build/*.tsv
+
 Flashcards, if cards.enabled (needs summaries):
     summaries/{portfolio}.json -> cards/{portfolio}.json -> cards/{portfolio}_front.png,
     _back.png, .pdf -> cards/deck.pptx + deck.pdf
@@ -37,6 +41,8 @@ from nih_reporter.queries import QuerySpec, build_queries, groups_of
 from nih_reporter import pipeline, database, reports, landscape, summarize, matchmaker
 from nih_reporter.documents import read_document
 from nih_reporter import cards
+from nih_reporter import atlas as nratlas
+from nih_reporter.llm import OllamaClient
 
 _pkg_log = logging.getLogger("nih_reporter")
 _pkg_log.setLevel(logging.INFO)
@@ -72,6 +78,11 @@ CARDS_CFG = config.get("cards") or {}
 CARDS = bool(CARDS_CFG.get("enabled", False)) and SUMMARIZE
 CARD_KINDS = set(CARDS_CFG.get("include") or ["program_officer"])
 CARD_SIZE = tuple(CARDS_CFG.get("size") or cards.DEFAULT_SIZE)
+
+
+ATLAS_CFG = config.get("atlas") or {}
+ATLAS = bool(ATLAS_CFG.get("enabled", False)) and SUMMARIZE
+ATLAS_PATH = Path(ATLAS_CFG.get("path") or "atlas")
 
 
 def summarize_content_cfg():
@@ -180,11 +191,20 @@ def card_targets(wildcards=None):
     return out
 
 
+def atlas_portfolios():
+    return [p for p in portfolios() if p.startswith("po_")]
+
+
+def atlas_targets(wildcards=None):
+    return [OUT / "atlas_added" / "build.json"] if ATLAS and atlas_portfolios() else []
+
+
 rule all:
     input:
         phase1,
         summaries,
         card_targets,
+        atlas_targets,
 
 
 # Phase 1 only (no LLM):  snakemake ... retrieve
@@ -431,3 +451,66 @@ rule card_deck:
                           {"front": Path(f"{stem}_front.png"), "back": Path(f"{stem}_back.png"),
                            "pdf": Path(f"{stem}.pdf")}))
         cards.build_deck(items, output[0], output[1])
+
+
+# Officer atlas: add each officer's summary (and card) to the shared atlas, embedding only
+# grant texts not embedded before, then rebuild the similarity network + network.html from
+# everything in the atlas (officers from earlier runs included).
+def atlas_add_inputs(wildcards):
+    d = {"summary": OUT / "summaries" / f"{wildcards.pid}.json",
+         "grant": OUT / "grants" / f"{wildcards.pid}.json"}
+    if CARDS:
+        d["card"] = OUT / "cards" / f"{wildcards.pid}.json"
+    return d
+
+
+def atlas_store_cfg():
+    return json.dumps({k: ATLAS_CFG.get(k) for k in ("path", "embed_model", "synthesis_weight")}, sort_keys=True)
+
+
+rule atlas_add:
+    wildcard_constraints:
+        pid="po_[A-Za-z0-9_\\-]+",
+    input:
+        unpack(atlas_add_inputs),
+    output:
+        OUT / "atlas_added" / "{pid}.json",
+    params:
+        cfg=atlas_store_cfg(),
+    log:
+        OUT / "logs" / "atlas" / "{pid}.log",
+    resources:
+        atlas=1,
+        ollama=1,
+    run:
+        h = log_to(log[0])
+        try:
+            client = OllamaClient.from_config(SUMMARIZE_CFG.get("ollama") or {})
+            with nratlas.Atlas(ATLAS_PATH) as store:
+                res = store.add_summary(input.summary, ATLAS_CFG, client, grant_path=input.grant,
+                                        card_path=getattr(input, "card", None))
+            pipeline.write_json(res, output[0])
+        finally:
+            release(h)
+
+
+rule atlas_build:
+    input:
+        lambda wc: expand(OUT / "atlas_added" / "{pid}.json", pid=atlas_portfolios()),
+    output:
+        OUT / "atlas_added" / "build.json",
+    params:
+        cfg=json.dumps(ATLAS_CFG, sort_keys=True),
+    log:
+        OUT / "logs" / "atlas" / "build.log",
+    resources:
+        atlas=1,
+        ollama=1,
+    run:
+        h = log_to(log[0])
+        try:
+            client = OllamaClient.from_config(SUMMARIZE_CFG.get("ollama") or {})
+            res = nratlas.build(ATLAS_PATH, ATLAS_CFG, client)
+            pipeline.write_json(res, output[0])
+        finally:
+            release(h)
