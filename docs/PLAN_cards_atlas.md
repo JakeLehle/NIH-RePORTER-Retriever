@@ -231,16 +231,16 @@ module_name), `build.json` (params, counts, modularity), and **`{atlas}/network.
 - [x] **P3.1** Synthesis cache in `summarize.py`, keyed on (content_key, prompt digests,
       digest-block hash), so a re-run with unchanged grants skips the LLM synthesis
       (Snakemake deletes outputs before rerunning, so a cache is needed).
-- [ ] **P3.2** `nih-reporter refresh CONFIG`: run with `--forcerun fetch_query matchmaker`
+- [x] **P3.2** `nih-reporter refresh CONFIG`: run with `--forcerun fetch_query matchmaker`
       then everything downstream; unchanged portfolios hit the digest and synthesis caches.
       Ends with a short "what changed" report (new or ended grants per officer, module
       moves) written to `{out}/refresh_report.md`.
-- [ ] **P3.3** Module naming: `atlas.name_modules` → one local-LLM call per module, given
+- [x] **P3.3** Module naming: `atlas.name_modules` → one local-LLM call per module, given
       its members' themes and focus (cached by member set). Shown in the legend and modules.tsv.
-- [ ] **P3.4** `profiles/server/config.yaml` (cores, resources ollama=1 atlas=1,
+- [x] **P3.4** `profiles/server/config.yaml` (cores, resources ollama=1 atlas=1,
       rerun-triggers) and `docs/scheduling.md` (cron line + systemd timer example for
       `nih-reporter refresh`).
-- [ ] **P3.5** Tests, README, CHECKLIST, PR.
+- [x] **P3.5** Tests, README, CHECKLIST, PR.
 
 ### Phase 4: AI illustrations (PR, after the user names an image model)
 - [ ] **P4.1** `cards.image.backend`: `diffusers` (local FLUX.1-schnell / SDXL-Turbo) or
@@ -275,3 +275,4 @@ module_name), `build.json` (params, counts, modularity), and **`{atlas}/network.
 - 2026-12-05: pulled main (PR #5: browser configure() before driver spawn, _digest_cell placeholder, config_matchmaker.yaml). P2.1–P2.8 done: llm.embed/check_model; atlas.py (store, ensure_vectors, similarity/edges/modules/stabilize, build); viewer.py + templates/network.html (vis-network 9.1.9 vendored in assets/js); Snakefile atlas_add/atlas_build; `nih-reporter atlas add|build|list|remove|view`; config atlas block; also fixed `run` arg order (targets before --forcerun/--resources). Smoke test: 9 synthetic officers in 3 planted topics -> 3 modules, viewer loads with no console errors, nrSelect opens card. Next: P2.9 tests.
 - 2026-12-05: P2.9 tests/test_atlas.py (11) + browser regression test; P2.10 README 'Officer network'. 78 tests pass. Snakemake e2e: atlas_add/atlas_build added onto a cached run (4 steps), rerun = nothing to do. Phase 2 complete -> PR. Next: user's server test, then Phase 3.
 - 2026-12-05: Phase 3 started (user validated phase 2 on the server: 7 officers, 3 modules, NCI immunotherapy cluster coheres, NIDCR separate). P3.1 done: synthesis cache (summaries/cache/synthesis/{pid}.json, key excludes retrieval date), card-text cache (cards/cache/{pid}.json), atlas versions keyed on summarize.content_sha (content, not file timestamps). 81 tests. Next: P3.3 module names, then P3.2 refresh.
+- 2026-12-05: P3.2 nih_reporter/refresh.py + `nih-reporter refresh` (snapshot -> forced run -> diff -> refresh_report.md + refresh_reports/); P3.3 module names (prompts/module_name.txt, module_names table cached by members+versions, singletons = top theme; modules.tsv, build.json, viewer); P3.4 profiles/server/config.yaml, workflow/slurm/refresh.sbatch, docs/scheduling.md; P3.5 tests (88) + README. E2E: two refreshes on live data, second = 0 digests/0 syntheses run, atlas no new versions. Phase 3 complete -> PR. Next: user's server test; Phase 4 (AI illustrations) needs the user's image model.

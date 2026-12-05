@@ -73,6 +73,13 @@ class FakeOllama(BaseHTTPRequestHandler):
             return
         system = req["messages"][0]["content"]
         user = req["messages"][-1]["content"]
+        if "name groups of nih program officers" in system.lower():
+            themes = re.findall(r"Themes: ([^;\n]+)", user)
+            top = max(set(themes), key=themes.count) if themes else "Mixed"
+            reply = {"name": f"{top.strip().title()} portfolio group",
+                     "description": f"Officers funding {top.strip()} research."}
+            self._send({"message": {"role": "assistant", "content": json.dumps(reply)}})
+            return
         if "flashcard" in system.lower():
             ids = list(dict.fromkeys(GRANT_ID.findall(user)))
             content = {

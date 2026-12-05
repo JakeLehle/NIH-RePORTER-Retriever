@@ -53,13 +53,15 @@ CREATE TABLE IF NOT EXISTS grant_vectors(
 CREATE TABLE IF NOT EXISTS officer_vectors(
   version_id INTEGER, model TEXT, synthesis_weight REAL, dim INTEGER, vector BLOB,
   PRIMARY KEY(version_id, model, synthesis_weight));
+CREATE TABLE IF NOT EXISTS module_names(
+  key TEXT PRIMARY KEY, name TEXT, description TEXT, model TEXT, created_at TEXT);
 CREATE TABLE IF NOT EXISTS builds(
   build_id INTEGER PRIMARY KEY AUTOINCREMENT, built_at TEXT, params_json TEXT, modules_json TEXT);
 """
 
 DEFAULTS = {"path": "atlas", "embed_model": "nomic-embed-text", "synthesis_weight": 0.25,
             "similarity": "spearman", "top_k": 3, "min_rho": None, "resolution": 1.0, "seed": 42,
-            "center": True}
+            "center": True, "name_modules": True}
 MAX_SYNTHESIS_CHARS = 6000
 
 
@@ -286,7 +288,7 @@ class Atlas:
         cfg = config(cfg)
         rows = self.con.execute(
             "SELECT o.*, v.n_grants, v.total_award, v.card_json, v.summary_md, v.retrieved_at, "
-            "v.portfolio_id, ov.vector FROM officers o JOIN versions v ON v.version_id=o.latest_version "
+            "v.portfolio_id, v.version_id, v.synthesis_text, ov.vector FROM officers o JOIN versions v ON v.version_id=o.latest_version "
             "JOIN officer_vectors ov ON ov.version_id=v.version_id AND ov.model=? AND ov.synthesis_weight=? "
             "ORDER BY o.name", (cfg["embed_model"], float(cfg["synthesis_weight"]))).fetchall()
         meta = [dict(r) for r in rows]
@@ -381,6 +383,68 @@ def stabilize(new: list[set[str]], previous: dict[str, int] | None) -> dict[str,
     return {k: assigned[i] for i, c in enumerate(new) for k in c}
 
 
+MODULE_PROMPT = Path(__file__).resolve().parent.parent / "workflow" / "prompts" / "module_name.txt"
+
+
+def _member_text(m: dict[str, Any]) -> str:
+    card = json.loads(m["card_json"]) if m.get("card_json") else None
+    if card:
+        c = card.get("content") or {}
+        themes = "; ".join(c.get("themes") or [])
+        return f"- {m['name']} ({m.get('institute') or 'n/a'}): {c.get('focus') or ''} Themes: {themes}"
+    text = " ".join((m.get("synthesis_text") or "").split())[:400]
+    return f"- {m['name']} ({m.get('institute') or 'n/a'}): {text}"
+
+
+def name_modules(atlas: "Atlas", meta: list[dict[str, Any]], assignment: dict[str, int],
+                 client: OllamaClient | None) -> dict[int, dict[str, str]]:
+    """A short name + description per module, written by the local LLM from its members'
+    card focus and themes. Cached by (model, prompt, members and their versions), so a
+    module is only renamed when its membership or a member's summary changes.
+    Single-officer modules take that officer's top theme (no model call)."""
+    from .summarize import Prompt
+
+    by_mod: dict[int, list[dict[str, Any]]] = {}
+    for m in meta:
+        by_mod.setdefault(assignment[m["po_key"]], []).append(m)
+    prompt = Prompt(MODULE_PROMPT)
+    out: dict[int, dict[str, str]] = {}
+    for mid, members in sorted(by_mod.items()):
+        fallback = {"name": f"Module {mid}", "description": ""}
+        if len(members) == 1:
+            card = json.loads(members[0]["card_json"]) if members[0].get("card_json") else {}
+            themes = (card.get("content") or {}).get("themes") or []
+            out[mid] = {"name": themes[0] if themes else members[0]["name"],
+                        "description": (card.get("content") or {}).get("focus") or ""}
+            continue
+        if client is None:
+            out[mid] = fallback
+            continue
+        members = sorted(members, key=lambda m: m["po_key"])
+        key = _sha(json.dumps([client.content_key(), prompt.digest,
+                               [(m["po_key"], m.get("version_id")) for m in members]]))
+        row = atlas.con.execute("SELECT name, description FROM module_names WHERE key=?", (key,)).fetchone()
+        if row:
+            out[mid] = {"name": row["name"], "description": row["description"]}
+            continue
+        system, user = prompt.render(n=len(members), members="\n".join(_member_text(m) for m in members))
+        try:
+            reply = client.chat_json(system, user)
+            name = " ".join(str(reply.get("name") or "").split()[:8]).strip(" .")
+            desc = " ".join(str(reply.get("description") or "").split()[:45])
+            if not name:
+                raise ValueError("empty name")
+        except Exception as err:  # naming is cosmetic: never fail the build over it
+            log.warning("Could not name module %s (%s); using 'Module %s'", mid, err, mid)
+            out[mid] = fallback
+            continue
+        atlas.con.execute("INSERT OR REPLACE INTO module_names VALUES(?,?,?,?,?)",
+                          (key, name, desc, client.model, _now()))
+        atlas.con.commit()
+        out[mid] = {"name": name, "description": desc}
+    return out
+
+
 def build(atlas_path: str | Path, cfg: dict[str, Any] | None = None, client: OllamaClient | None = None,
           viewer: bool = True) -> dict[str, Any]:
     """Build the officer network from everything in the atlas and write the outputs."""
@@ -400,6 +464,11 @@ def build(atlas_path: str | Path, cfg: dict[str, Any] | None = None, client: Oll
         prev = json.loads(last["modules_json"]) if last else None
         assignment = stabilize([{keys[i] for i in c} for c in comms], prev)
 
+        if cfg.get("name_modules", True):
+            mod_names = name_modules(atlas, meta, assignment, client)
+        else:
+            mod_names = {mid: {"name": f"Module {mid}", "description": ""} for mid in set(assignment.values())}
+
         out = atlas.path / "build"
         out.mkdir(parents=True, exist_ok=True)
         names = [m["name"] for m in meta]
@@ -409,21 +478,26 @@ def build(atlas_path: str | Path, cfg: dict[str, Any] | None = None, client: Oll
                        "rho": round(float(sim_s[i, j]), 4), "cosine": round(float(sim_c[i, j]), 4)}
                       for i, j, _ in el], columns=["a", "b", "a_name", "b_name", "rho", "cosine"]
                      ).to_csv(out / "edges.tsv", sep="\t", index=False)
-        pd.DataFrame([{"po_key": k, "name": n, "module": assignment[k], "module_name": f"Module {assignment[k]}"}
+        pd.DataFrame([{"po_key": k, "name": n, "module": assignment[k],
+                       "module_name": mod_names[assignment[k]]["name"],
+                       "module_description": mod_names[assignment[k]]["description"]}
                       for k, n in zip(keys, names)]).sort_values(["module", "name"]).to_csv(
             out / "modules.tsv", sep="\t", index=False)
         params = {k: cfg[k] for k in ("embed_model", "synthesis_weight", "similarity", "top_k", "min_rho",
-                                      "resolution", "seed", "center")}
+                                      "resolution", "seed", "center", "name_modules")}
         summary = {"built_at": _now(), "params": params, "n_officers": len(keys), "n_edges": len(el),
                    "n_modules": len(set(assignment.values())), "modularity": q,
-                   "centered": bool(cfg["center"] and len(keys) >= 3)}
+                   "centered": bool(cfg["center"] and len(keys) >= 3),
+                   "modules": {str(mid): {**v, "members": sorted(k for k in keys if assignment[k] == mid)}
+                               for mid, v in sorted(mod_names.items())}}
         (out / "build.json").write_text(json.dumps(summary, indent=2))
         atlas.con.execute("INSERT INTO builds(built_at, params_json, modules_json) VALUES(?,?,?)",
                           (summary["built_at"], json.dumps(params), json.dumps(assignment)))
         atlas.con.commit()
         if viewer:
             from .viewer import render_viewer
-            render_viewer(atlas.path / "network.html", meta, keys, sim_s, sim_c, el, assignment, summary)
+            render_viewer(atlas.path / "network.html", meta, keys, sim_s, sim_c, el, assignment, summary,
+                          module_names=mod_names)
             summary["viewer"] = str(atlas.path / "network.html")
         log.info("Atlas build: %d officers, %d edges, %d modules (modularity %s)", len(keys), len(el),
                  summary["n_modules"], None if q is None else round(q, 3))

@@ -1,0 +1,13 @@
+# Snakemake profile for scheduled / unattended runs on the server:
+#   nih-reporter refresh config/config_matchmaker.yaml --profile profiles/server
+#   nih-reporter run     config/config_matchmaker.yaml --profile profiles/server
+# (nih-reporter itself always passes --cores and --resources ollama=1 atlas=1.)
+#
+# Rerun only when inputs or parameters change - not merely because the pipeline's own
+# code changed after a `git pull` (Snakemake's default would redo every summary then;
+# the caches make that cheap, but it is still wasted work).
+rerun-triggers: [mtime, params, input]
+latency-wait: 30          # shared filesystems can be slow to show new files
+keep-going: true          # one failing portfolio shouldn't stop the others
+printshellcmds: true
+show-failed-logs: true

@@ -1,0 +1,9 @@
+=== SYSTEM ===
+You name groups of NIH program officers whose funded portfolios are similar. Given each officer's portfolio focus and themes, give the group a short, specific label for the research area they share (for example "HPV-driven head and neck cancer" or "Glioblastoma immunotherapy"), and one sentence describing it. Use only the information provided; be specific, not generic ("Cancer research" is too vague). Reply with a single JSON object and nothing else.
+=== USER ===
+Name this group of {{N}} program officers.
+
+Return JSON: {"name": "2 to 6 words", "description": "one sentence, under 30 words, on what the group funds in common"}
+
+OFFICERS:
+{{MEMBERS}}
