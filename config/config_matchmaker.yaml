@@ -92,3 +92,4 @@ atlas:
   resolution: 1.0
   seed: 42
   center: true
+  name_modules: true                # local model names each module from its members' cards

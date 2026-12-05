@@ -201,3 +201,14 @@ def test_card_page_embeds_font_and_fit_script(ollama):
     page = cards.card_page(_card(ollama), "back")
     assert "font-family:'NRInter'" in page and "data:font/woff2;base64," in page
     assert "function nrFit" in page and 'data-field="core_questions"' in page
+
+
+def test_card_text_cache(tmp_path, ollama):
+    cfg = {"ollama": {"model": "fake-model", "port": ollama}}
+    c1 = cards.build_card(SUMMARY, cfg, cache_dir=tmp_path)
+    n = len(FakeOllama.calls)
+    c2 = cards.build_card(SUMMARY, cfg, cache_dir=tmp_path)
+    assert len(FakeOllama.calls) == n and c2["content"] == c1["content"]     # no model call
+    cards.build_card(SUMMARY, {"ollama": {"model": "fake-model", "port": ollama, "temperature": 0.9}},
+                     cache_dir=tmp_path)
+    assert len(FakeOllama.calls) == n + 1                                    # content setting changed

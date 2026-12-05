@@ -59,6 +59,7 @@ nih-reporter list-queries my_project/config.yaml   # preview the searches, no AP
 nih-reporter run my_project/config.yaml                    # everything
 nih-reporter run my_project/config.yaml --retrieve-only    # no LLM step
 nih-reporter run my_project/config.yaml --refresh          # re-query Matchmaker + the API
+nih-reporter refresh my_project/config.yaml                # same, + a "what changed" report
 ```
 
 `nih-reporter run` is a thin wrapper around
@@ -379,6 +380,29 @@ until every wrapped line fits its box, so sentences are never cut off. The card 
 (Inter, bundled) is embedded, so text wraps the same on every machine. If text could not
 fit even at the smallest size, the run logs which field.
 
+## Refreshing and scheduling
+
+`nih-reporter refresh <config>` re-pulls everything (Matchmaker and NIH RePORTER) and
+re-runs only what changed. It finishes with a **"what changed" report** in
+`{output_dir}/refresh_report.md`, with every report also kept in `refresh_reports/`. The
+report covers:
+- new grants and grants no longer listed, per officer;
+- changes in grant counts and latest-year dollars;
+- officers who joined or left the Matchmaker selection;
+- officers who moved between network modules;
+- how much model work was redone.
+
+Unchanged work is cached, so a quiet month costs little more than the download:
+- grant digests are kept unless the grant text changes;
+- portfolio syntheses are kept unless the digests or facts change;
+- card text is kept unless its summary changes;
+- the atlas adds versions only for changed summaries.
+
+To run it monthly on the cluster, `workflow/slurm/refresh.sbatch` starts Ollama on the GPU
+node, runs the refresh with the server profile (`profiles/server`) and stops Ollama. Submit
+it from `scrontab` or `cron`; cron and systemd examples for non-SLURM machines are there
+too. See **[docs/scheduling.md](docs/scheduling.md)**.
+
 ## Officer network (atlas)
 
 The pipeline keeps a growing **atlas** of program officers (`atlas/` in the project, set by
@@ -407,6 +431,11 @@ atlas/
 4. Each officer links to its `top_k` (3) most similar officers (plus any pair above
    `min_rho`), and **Louvain** community detection groups officers into modules. Module
    numbers are kept stable between builds as officers are added.
+5. Each module is **named by the local model** from its members' card focus and themes, e.g.
+   "Glioblastoma immunotherapy", with a one-line description. Names are cached by
+   membership, so a module is renamed only when its members or their summaries change.
+   A single-officer module takes that officer's top theme. Turn this off with
+   `name_modules: false`.
 
 **The viewer** (`atlas/network.html`): drag and zoom the network; colour = module, size =
 number of grants, line width = similarity. Click an officer to see **their flashcard**

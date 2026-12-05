@@ -117,7 +117,7 @@ def test_build_recovers_planted_modules(tmp_path, ollama):
     assert res["n_officers"] == 9 and res["n_modules"] == 3 and res["modularity"] > 0.5
     mods = {}
     for line in (tmp_path / "atlas" / "build" / "modules.tsv").read_text().splitlines()[1:]:
-        key, _name, module, _ = line.split("\t")
+        key, _name, module = line.split("\t")[:3]
         mods.setdefault(module, set()).add(key)
     assert sorted(map(sorted, mods.values())) == [["ada_lovelace", "bob_brown", "cy_chen"],
                                                   ["dee_diaz", "eve_evans", "fay_fox"],
@@ -210,3 +210,41 @@ def test_atlas_cli(tmp_path, ollama):
     assert r.exit_code == 0 and "3 officers" in r.output
     r = CliRunner().invoke(main, ["atlas", "view", "--config", str(cfg)])
     assert r.exit_code == 0 and r.output.strip().endswith("network.html")
+
+
+def test_versions_follow_content_not_timestamps(tmp_path, ollama):
+    client = _client(ollama)
+    sp = make_po_summary(tmp_path / "results", "ada_lovelace", "Ada Lovelace", "genomics")
+    with nratlas.Atlas(tmp_path / "atlas") as a:
+        a.add_summary(sp, CFG, client)
+        s = json.loads(sp.read_text())
+        s["summary"]["generated_at"] = "2027-01-01T00:00:00+00:00"      # a refresh rewrote the file
+        s["portfolio"]["retrieved_at"] = "2027-01-01T00:00:00+00:00"
+        sp.write_text(json.dumps(s))
+        r = a.add_summary(sp, CFG, client)
+        assert r["new_version"] is False and r["embedded"] == 0
+        assert a.list_officers().loc[0, "retrieved_at"].startswith("2027")
+
+
+def test_module_names(tmp_path, ollama):
+    client = _fill(tmp_path, ollama)
+    res = nratlas.build(tmp_path / "atlas", CFG, client)
+    names = sorted(v["name"] for v in res["modules"].values())
+    assert names == ["Genomics portfolio group", "Immunology portfolio group", "Neuroscience portfolio group"]
+    tsv = (tmp_path / "atlas" / "build" / "modules.tsv").read_text()
+    assert "Genomics portfolio group" in tsv and "Officers funding genomics research." in tsv
+    assert "Genomics portfolio group" in (tmp_path / "atlas" / "network.html").read_text()
+    naming = lambda: [c for c in FakeOllama.calls if "name groups" in c.get("messages", [{}])[0].get("content", "").lower()]
+    assert len(naming()) == 3
+    nratlas.build(tmp_path / "atlas", CFG, client)              # same members: names from the cache
+    assert len(naming()) == 3
+    nratlas.build(tmp_path / "atlas", {**CFG, "name_modules": False}, client)
+    mods = json.loads((tmp_path / "atlas" / "build" / "build.json").read_text())["modules"]
+    assert sorted(v["name"] for v in mods.values()) == ["Module 1", "Module 2", "Module 3"]
+
+
+def test_singleton_module_uses_top_theme(tmp_path, ollama):
+    client = _fill(tmp_path, ollama, people=PEOPLE[:3] + [("zed_zhu", "Zed Zhu", "ecology")])
+    res = nratlas.build(tmp_path / "atlas", CFG, client)
+    single = [v for v in res["modules"].values() if v["members"] == ["zed_zhu"]]
+    assert single and single[0]["name"] == "ecology"

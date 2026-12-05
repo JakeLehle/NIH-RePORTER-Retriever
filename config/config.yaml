@@ -127,3 +127,4 @@ atlas:
   resolution: 1.0                   # Louvain resolution: higher -> more, smaller modules
   seed: 42
   center: true                      # mean-centre vectors across officers before comparing
+  name_modules: true                # local model names each module from its members' cards

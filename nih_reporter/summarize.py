@@ -162,6 +162,25 @@ def digest_text(grant: dict[str, Any], digest: dict[str, Any]) -> str:
 
 # ---------------------------------------------------------------- step 2: synthesis
 
+def synthesis_cache_key(client: OllamaClient, prompts: dict[str, Prompt], doc: dict[str, Any],
+                        blocks: list[str], max_chars: int) -> str:
+    """Everything the synthesis depends on except the retrieval date: model settings,
+    prompts, the grant digests (in order) and the portfolio facts. A refresh where none of
+    these changed reuses the previous synthesis instead of calling the model."""
+    ov = {k: v for k, v in doc["overview"].items()}
+    s = doc["search"]
+    payload = [client.content_key(), prompts["partial_synthesis"].digest, prompts["portfolio_synthesis"].digest,
+               max_chars, s.get("label"), s.get("searched_for"), s.get("query_type"), ov, blocks]
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def content_sha(summary: dict[str, Any]) -> str:
+    """Fingerprint of a summary's content (synthesis, digests, facts), ignoring run
+    metadata such as timestamps and timings."""
+    payload = [summary.get("synthesis_markdown"), summary.get("grant_digests"), summary.get("overview")]
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode()).hexdigest()
+
+
 def overview_text(doc: dict[str, Any]) -> str:
     ov = doc["overview"]
     s = doc["search"]
@@ -262,7 +281,8 @@ def render_markdown(doc: dict[str, Any], digests: dict[str, dict[str, Any]], syn
         st = meta.get("ollama_settings") or {}
         lines.append(
             f"- **Run:** {_digest_timing_text(t)}, {t['digests_from_cache']} from cache, "
-            f"synthesis {t['synthesis_wall_seconds']}s · think={st.get('think')}, "
+            f"synthesis {'from cache' if t.get('synthesis_from_cache') else str(t['synthesis_wall_seconds']) + 's'}"
+            f" · think={st.get('think')}, "
             f"parallel={t['parallel_requests']}")
     lines += [
         "",
@@ -348,10 +368,22 @@ def summarize_portfolio(grant_file: str | Path, out_json: str | Path, out_md: st
     digest_wall = time.monotonic() - digest_started
 
     synth_started = time.monotonic()
+    synthesis_cached = False
     if grants:
         blocks = [digest_text(g, digests[g["core_project_num"]]) for g in grants]
-        synthesis, n_parts = synthesize(client, prompts, doc, blocks,
-                                        int(cfg.get("max_chars_per_call", 60000)))
+        max_chars = int(cfg.get("max_chars_per_call", 60000))
+        skey = synthesis_cache_key(client, prompts, doc, blocks, max_chars)
+        sfile = (Path(cache_dir) / "synthesis" / f"{grant_file.stem}.json") if cache_dir else None
+        cached = read_json(sfile) if sfile and sfile.exists() else None
+        if cached and cached.get("cache_key") == skey:
+            synthesis, n_parts, synthesis_cached = cached["synthesis"], cached["parts"], True
+            log.info("Synthesis for %s unchanged (same grants, digests, facts and prompts): from cache",
+                     grant_file.stem)
+        else:
+            synthesis, n_parts = synthesize(client, prompts, doc, blocks, max_chars)
+            if sfile:
+                write_json({"cache_key": skey, "model": client.model, "synthesis": synthesis, "parts": n_parts},
+                           sfile)
     else:
         synthesis, n_parts = "_This search matched no active grants, so there is nothing to summarise._", 0
     synth_wall = time.monotonic() - synth_started
@@ -368,6 +400,7 @@ def summarize_portfolio(grant_file: str | Path, out_json: str | Path, out_md: st
         "digest_seconds_max": round(secs[-1], 1) if secs else None,
         "digest_wall_seconds": round(digest_wall, 1),
         "synthesis_wall_seconds": round(synth_wall, 1),
+        "synthesis_from_cache": synthesis_cached,
         "parallel_requests": parallel,
     }
     log.info("Timing: %s; %d from cache; digest wall %ss, synthesis %ss", _digest_timing_text(timing),

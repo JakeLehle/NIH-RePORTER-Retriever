@@ -10,6 +10,7 @@
     nih-reporter cards results/summaries/         # flashcards (PNG/PDF) + deck.pptx
     nih-reporter setup                            # one-time: Chromium for the cards (inside the env)
     nih-reporter atlas add results/summaries/     # officer network + atlas/network.html
+    nih-reporter refresh my_project/config.yaml   # re-pull, re-run what changed, "what changed" report
     nih-reporter summarize results/grants/po_pazin_michael.json --model llama3.1:8b
 """
 
@@ -63,15 +64,8 @@ def create_config(project_dir):
     click.echo(f"Wrote {cfg_path}. Edit the .tsv tables, then: nih-reporter run {cfg_path}")
 
 
-@main.command("run", context_settings={"ignore_unknown_options": True},
-              help="Run the Snakemake workflow. Extra arguments are passed to snakemake.")
-@click.argument("config_yaml", type=click.Path(exists=True, dir_okay=False))
-@click.option("--cores", default=1, show_default=True)
-@click.option("--dry-run", "-n", is_flag=True)
-@click.option("--refresh", is_flag=True, help="Re-query the API even if raw results exist.")
-@click.option("--retrieve-only", is_flag=True, help="Phase 1 only: retrieval and grant files, no LLM.")
-@click.argument("snakemake_args", nargs=-1, type=click.UNPROCESSED)
-def run(config_yaml, cores, dry_run, refresh, retrieve_only, snakemake_args):
+def _snakemake_cmd(config_yaml: str, cores: int, dry_run: bool, refresh: bool, retrieve_only: bool,
+                   snakemake_args: tuple) -> list[str]:
     # targets go right after "snakemake": options like --forcerun / --resources take a
     # variable number of values and would otherwise swallow them
     cmd = ["snakemake"] + (["retrieve"] if retrieve_only else []) + [
@@ -81,7 +75,10 @@ def run(config_yaml, cores, dry_run, refresh, retrieve_only, snakemake_args):
     if refresh:
         cmd += ["--forcerun", "fetch_query", "matchmaker"]
     cmd += ["--resources", "ollama=1", "atlas=1"]
-    cfg = yaml.safe_load(Path(config_yaml).read_text()) or {}
+    return cmd + list(snakemake_args)
+
+
+def _preflight(cfg: dict, dry_run: bool, retrieve_only: bool) -> None:
     wants_cards = ((cfg.get("cards") or {}).get("enabled") and (cfg.get("summarize") or {}).get("enabled")
                    and not retrieve_only and not dry_run)
     if wants_cards:
@@ -92,9 +89,63 @@ def run(config_yaml, cores, dry_run, refresh, retrieve_only, snakemake_args):
             click.echo(f"Card renderer OK: Chromium {info['browser_version']}")
         except BrowserError as err:
             raise click.ClickException(f"{err}\n(or set cards.enabled: false to skip flashcards)")
-    cmd += list(snakemake_args)
+
+
+@main.command("run", context_settings={"ignore_unknown_options": True},
+              help="Run the Snakemake workflow. Extra arguments are passed to snakemake.")
+@click.argument("config_yaml", type=click.Path(exists=True, dir_okay=False))
+@click.option("--cores", default=1, show_default=True)
+@click.option("--dry-run", "-n", is_flag=True)
+@click.option("--refresh", is_flag=True, help="Re-query Matchmaker and the API even if results exist "
+                                              "(see also: nih-reporter refresh).")
+@click.option("--retrieve-only", is_flag=True, help="Phase 1 only: retrieval and grant files, no LLM.")
+@click.argument("snakemake_args", nargs=-1, type=click.UNPROCESSED)
+def run(config_yaml, cores, dry_run, refresh, retrieve_only, snakemake_args):
+    cfg = yaml.safe_load(Path(config_yaml).read_text()) or {}
+    _preflight(cfg, dry_run, retrieve_only)
+    cmd = _snakemake_cmd(config_yaml, cores, dry_run, refresh, retrieve_only, snakemake_args)
     click.echo(" ".join(cmd))
     sys.exit(subprocess.call(cmd))
+
+
+@main.command("refresh", context_settings={"ignore_unknown_options": True},
+              help="Re-pull everything (Matchmaker + RePORTER) for a config, re-run only what changed "
+                   "(caches cover unchanged grants, summaries and cards), and write a 'what changed' "
+                   "report to {output_dir}/refresh_report.md. Extra arguments are passed to snakemake.")
+@click.argument("config_yaml", type=click.Path(exists=True, dir_okay=False))
+@click.option("--cores", default=1, show_default=True)
+@click.option("--dry-run", "-n", is_flag=True, help="Show what would run; no report.")
+@click.argument("snakemake_args", nargs=-1, type=click.UNPROCESSED)
+def refresh_cmd(config_yaml, cores, dry_run, snakemake_args):
+    from datetime import datetime, timezone
+
+    from .refresh import diff, snapshot, write_report
+
+    cfg = yaml.safe_load(Path(config_yaml).read_text()) or {}
+    out_dir = Path(cfg.get("output_dir", "results"))
+    atlas_cfg = cfg.get("atlas") or {}
+    atlas_path = Path(atlas_cfg.get("path") or "atlas") if atlas_cfg.get("enabled") else None
+    _preflight(cfg, dry_run, False)
+    cmd = _snakemake_cmd(config_yaml, cores, dry_run, True, False, snakemake_args)
+    if dry_run:
+        click.echo(" ".join(cmd))
+        sys.exit(subprocess.call(cmd))
+    before = snapshot(out_dir, atlas_path)
+    started = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    click.echo(" ".join(cmd))
+    code = subprocess.call(cmd)
+    after = snapshot(out_dir, atlas_path)
+    report = diff(before, after, started_at=started)
+    meta = {"config": config_yaml, "started_at": started,
+            "finished_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "status": "ok" if code == 0 else f"snakemake exited with {code}"}
+    path = write_report(out_dir, report, meta)
+    changed = sum(1 for p in report["portfolios"] if p["status"] != "unchanged")
+    w = report["llm_work"]
+    click.echo(f"Refresh {'finished' if code == 0 else 'FAILED'}: {len(report['portfolios'])} portfolios, "
+               f"{changed} changed; {w['digests_run']} grant digests run ({w['digests_cached']} cached). "
+               f"Report: {path}")
+    sys.exit(code)
 
 
 @main.command("search", help="One-off search without a config or Snakemake; writes the same "

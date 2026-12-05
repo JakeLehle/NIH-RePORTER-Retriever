@@ -129,7 +129,15 @@ server's A/B test found reasoning output ("thinking") was the main cost.
 - [ ] **On the server:** `ollama pull nomic-embed-text`; add an `atlas:` block to
       config_matchmaker.yaml (or run `nih-reporter atlas add results_mm/summaries/`);
       open `atlas/network.html`; grow it with officers from other aims pages.
-- [ ] Phase 3: refresh, scheduling, module names. Phase 4: AI illustrations.
+- [x] Phase 2 validated on the server (2026-12-05): real nomic embeddings, 7 officers,
+      3 modules (NCI immunotherapy cluster coheres, NIDCR separate), idempotent.
+- [x] Phase 3 in code (2026-12-05): caches (synthesis, card text, content-based atlas
+      versions), `nih-reporter refresh` + "what changed" report, model-named modules,
+      server profile, SLURM refresh script, docs/scheduling.md.
+- [ ] **On the server:** `nih-reporter refresh config/config_matchmaker.yaml` twice (the first
+      fills the new caches; the second should show ~0 model work); then try
+      `sbatch workflow/slurm/refresh.sbatch` and set up scrontab/cron.
+- [ ] Phase 4: AI illustrations (needs an image model choice).
 
 ### Later: speed and upkeep
 - [ ] Decide if the summary time is worth it once quality is graded.

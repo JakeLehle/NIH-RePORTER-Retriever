@@ -46,7 +46,7 @@ def _rel(target: str | None, start: Path) -> str | None:
 
 def render_viewer(out_path: str | Path, meta: list[dict[str, Any]], keys: list[str], sim_s: np.ndarray,
                   sim_c: np.ndarray, edge_list: list[tuple[int, int, float]], assignment: dict[str, int],
-                  summary: dict[str, Any]) -> Path:
+                  summary: dict[str, Any], module_names: dict[int, dict[str, str]] | None = None) -> Path:
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     nodes = []
@@ -64,7 +64,10 @@ def render_viewer(out_path: str | Path, meta: list[dict[str, Any]], keys: list[s
     for k in keys:
         members.setdefault(assignment[k], []).append(k)
     name_of = {m["po_key"]: m["name"] for m in meta}
-    modules = [{"id": mid, "name": f"Module {mid}", "members": sorted(ks, key=lambda k: name_of[k])}
+    module_names = module_names or {}
+    modules = [{"id": mid, "name": (module_names.get(mid) or {}).get("name") or f"Module {mid}",
+                "description": (module_names.get(mid) or {}).get("description") or "",
+                "members": sorted(ks, key=lambda k: name_of[k])}
                for mid, ks in sorted(members.items())]
     note = ""
     if len(keys) < 15:

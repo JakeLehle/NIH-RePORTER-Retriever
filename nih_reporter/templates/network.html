@@ -97,6 +97,8 @@ function modColor(m){ return PALETTE[(m-1) % PALETTE.length]; }
 function esc(s){ return String(s==null?"":s).replace(/[&<>"]/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c];}); }
 function money(x){ if(x==null) return "n/a"; return x>=1e6 ? "$"+(x/1e6).toFixed(1)+"M" : "$"+Math.round(x/1e3)+"K"; }
 var byId = {}; DATA.nodes.forEach(function(n){ byId[n.id]=n; });
+var modById = {}; DATA.modules.forEach(function(m){ modById[m.id]=m; });
+function modName(id){ return (modById[id] && modById[id].name) || ("Module " + id); }
 var simKey = DATA.similarity === "cosine" ? "cosine" : "rho";
 
 document.getElementById("meta").textContent = DATA.nodes.length + " officers · " + DATA.edges.length +
@@ -118,7 +120,7 @@ var nodes = new vis.DataSet(DATA.nodes.map(function(n){
   return {id:n.id, label:n.name, value:Math.max(1,n.n_grants||1), module:n.module,
           x:(startPos[n.id]||{}).x, y:(startPos[n.id]||{}).y,
           color:{background:modColor(n.module), border:"#ffffff", highlight:{background:modColor(n.module), border:"#0f172a"}},
-          title: n.name + " (" + (n.institute||"") + ")\n" + (n.n_grants||0) + " grants · Module " + n.module};
+          title: n.name + " (" + (n.institute||"") + ")\n" + (n.n_grants||0) + " grants · " + modName(n.module)};
 }));
 var ws = DATA.edges.map(function(e){ return e[simKey]; });
 var wmin = ws.length ? Math.min.apply(null, ws) : 0, wmax = ws.length ? Math.max.apply(null, ws) : 1;
@@ -164,7 +166,7 @@ function showPanel(id){
   p.innerHTML =
     '<h2>' + esc(n.name) + '</h2>' +
     '<div class="sub">' + esc(n.institute || "") + (n.email ? ' · <a href="mailto:' + esc(n.email) + '">' + esc(n.email) + '</a>' : '') +
-    ' &nbsp;<span class="chip" style="background:' + modColor(n.module) + '">Module ' + n.module + '</span></div>' +
+    ' &nbsp;<span class="chip" style="background:' + modColor(n.module) + '" title="' + esc((modById[n.module]||{}).description||"") + '">' + esc(modName(n.module)) + '</span></div>' +
     '<div class="seg"><button data-side="front">Front</button><button data-side="back">Back</button></div>' +
     '<div class="cardwrap" id="cardwrap" title="Click to enlarge"></div>' +
     '<div class="facts"><div><b>' + (n.n_grants||0) + '</b><span>active grants</span></div>' +
@@ -273,6 +275,7 @@ document.querySelectorAll(".tabs button").forEach(function(b){ b.onclick = funct
 document.getElementById("mods").innerHTML = DATA.modules.map(function(m){
   return '<div class="mod"><h4><span class="chip" style="background:' + modColor(m.id) + '">' + esc(m.name) + '</span> &nbsp;' +
     m.members.length + ' officer' + (m.members.length === 1 ? '' : 's') + '</h4>' +
+    (m.description ? '<p class="note" style="margin:0 0 6px">' + esc(m.description) + '</p>' : '') +
     m.members.map(function(k){ return '<span class="o" data-id="' + esc(k) + '">' + esc(byId[k].name) + '</span>'; }).join("") + '</div>';
 }).join("") + '<p class="note">' + esc(DATA.note || "") + '</p>';
 document.querySelectorAll("#mods span.o").forEach(function(s){ s.onclick = function(){ select(s.dataset.id); }; });
