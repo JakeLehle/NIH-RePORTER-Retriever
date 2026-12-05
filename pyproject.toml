@@ -12,6 +12,7 @@ authors = [{ name = "Jake Lehle" }]
 requires-python = ">=3.10"
 dependencies = [
     "click>=8",
+    "networkx>=3",
     "pandas>=2",
     "playwright>=1.40",
     "pypdf>=4",
@@ -32,7 +33,7 @@ nih-reporter = "nih_reporter.cli:main"
 packages = ["nih_reporter"]
 
 [tool.setuptools.package-data]
-nih_reporter = ["assets/fonts/*"]
+nih_reporter = ["assets/fonts/*", "assets/js/*", "templates/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

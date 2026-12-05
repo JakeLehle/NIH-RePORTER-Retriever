@@ -102,6 +102,54 @@ class OllamaClient:
             num_predict_digest=cfg.get("num_predict_digest", 1536),
         )
 
+    def installed_models(self) -> set[str]:
+        try:
+            resp = self.session.get(f"{self.base_url}/api/tags", timeout=10)
+            resp.raise_for_status()
+        except requests.RequestException as err:
+            raise LLMError(
+                f"Cannot reach Ollama at {self.base_url} ({err}). Start it with `ollama serve`, "
+                f"or fix summarize.ollama.host/port in the config."
+            ) from err
+        return {m.get("name") for m in resp.json().get("models", []) if m.get("name")}
+
+    def check_model(self, model: str) -> None:
+        names = self.installed_models()
+        if not names & {model, f"{model}:latest"}:
+            raise LLMError(
+                f"Model '{model}' is not installed in Ollama at {self.base_url}. "
+                f"Run `ollama pull {model}`. Installed: {', '.join(sorted(names)) or 'none'}")
+
+    def embed(self, texts: list[str], model: str, batch: int = 32) -> list[list[float]]:
+        """Embedding vectors from Ollama's /api/embed (one per text, same order).
+
+        nomic-embed-text models expect a task prefix; documents get
+        "search_document: ". Long texts are truncated by Ollama."""
+        prefix = "search_document: " if "nomic" in model else ""
+        out: list[list[float]] = []
+        for i in range(0, len(texts), batch):
+            chunk = [prefix + (t or " ") for t in texts[i:i + batch]]
+            payload = {"model": model, "input": chunk, "truncate": True, "keep_alive": self.keep_alive}
+            last: Exception | None = None
+            for attempt in range(1, self.max_retries + 2):
+                try:
+                    resp = self.session.post(f"{self.base_url}/api/embed", json=payload, timeout=self.timeout)
+                    if resp.status_code != 200:
+                        raise LLMError(f"Ollama embed HTTP {resp.status_code}: {resp.text[:300]}")
+                    vecs = resp.json().get("embeddings") or []
+                    if len(vecs) != len(chunk):
+                        raise LLMError(f"Ollama returned {len(vecs)} embeddings for {len(chunk)} texts")
+                    out.extend(vecs)
+                    break
+                except (requests.RequestException, LLMError, ValueError) as err:
+                    last = err
+                    log.warning("Ollama embed failed (attempt %d): %s", attempt, err)
+                    if attempt <= self.max_retries:
+                        time.sleep(min(30, 2 ** attempt))
+            else:
+                raise LLMError(f"Ollama embed failed after retries: {last}")
+        return out
+
     def check(self) -> None:
         """Fail early with a helpful message if the server or model is missing."""
         try:

@@ -110,3 +110,20 @@ cards:
   size: [1920, 1080]                # px; 16:9 = a PowerPoint slide
   deck: true                        # cards/deck.pptx + cards/deck.pdf (front, back, front, back ...)
   prompt: workflow/prompts/flashcard.txt
+
+# Officer atlas: embeds each program officer's summary, links officers by similarity
+# (Spearman on mean-centred embeddings) and groups them into modules; writes an interactive
+# atlas/network.html where clicking an officer shows their flashcard. The atlas is shared
+# by every run of this project and grows as you add officers. Needs summarize.enabled and
+# an Ollama embedding model:  ollama pull nomic-embed-text
+atlas:
+  enabled: true
+  path: atlas                       # shared across runs (relative to where you run from)
+  embed_model: nomic-embed-text
+  synthesis_weight: 0.25            # share of the summary text vs. the mean of the grant digests
+  similarity: spearman              # spearman | cosine (both are computed and shown)
+  top_k: 3                          # each officer links to its 3 most similar officers
+  min_rho: null                     # also link every pair at or above this similarity
+  resolution: 1.0                   # Louvain resolution: higher -> more, smaller modules
+  seed: 42
+  center: true                      # mean-centre vectors across officers before comparing

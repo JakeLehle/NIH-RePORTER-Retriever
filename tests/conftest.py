@@ -114,3 +114,39 @@ def ollama():
     threading.Thread(target=server.serve_forever, daemon=True).start()
     yield server.server_address[1]
     server.shutdown()
+
+
+def make_po_summary(root, key: str, name: str, topic: str, n_grants: int = 4, with_card: bool = False):
+    """Write a synthetic officer summary (and optionally its card) under root/summaries,
+    with grant digests tagged 'topic:<topic>' so fake embeddings cluster by topic."""
+    import copy
+    from pathlib import Path
+
+    root = Path(root)
+    base = json.loads((Path(__file__).parent / "data" / "summary_po.json").read_text())
+    s = copy.deepcopy(base)
+    pid = f"po_{key}"
+    s["portfolio"].update(portfolio_id=pid, label=name, searched_for=name)
+    s["overview"]["n_grants"] = n_grants
+    s["synthesis_markdown"] = f"## Portfolio overview\n{name} funds work on topic:{topic}."
+    s["grant_digests"] = [{
+        "core_project_num": f"R01{key[:2].upper()}{i:06d}", "title": f"{topic} project {i} of {name}",
+        "research_question": f"topic:{topic} question {i} ({key})", "specific_aims": ["Aim 1"],
+        "approach": f"approach {i}", "methods_and_technologies": ["m"], "model_systems": ["mouse"],
+        "research_area": [topic], "outputs": [], "keywords": []} for i in range(n_grants)]
+    out = root / "summaries" / f"{pid}.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(s, indent=1))
+    if with_card:
+        card = {"schema_version": 1, "portfolio_id": pid, "kind": "program_officer",
+                "officer": {"name": name, "institute": "NCI", "email": f"{key}@nih.gov"},
+                "facts": {"n_grants": n_grants, "total_award_latest_fy": 1e6, "activity_codes": {"R01": n_grants},
+                          "project_end_years": {"2027": n_grants}, "ending_by_year": 2027,
+                          "ending_within_2y": n_grants, "top_organizations": ["UNIV A"], "retrieved_at": "2026-12-01"},
+                "content": {"focus": f"Focus on {topic}", "core_questions": [f"What about {topic}?"] * 3,
+                            "models_approaches": ["a", "b", "c", "d", "e"], "themes": [topic, "x", "y"],
+                            "example_grants": [], "quiz": [{"q": "q?", "a": "a"}] * 3},
+                "cited_ids_not_in_portfolio": [], "source": {"model": "fake-model", "generated_at": "2026-12-01"}}
+        (root / "cards").mkdir(exist_ok=True)
+        (root / "cards" / f"{pid}.json").write_text(json.dumps(card))
+    return out
