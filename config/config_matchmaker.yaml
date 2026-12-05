@@ -1,0 +1,82 @@
+# NIH RePORTER Retriever - Matchmaker-driven run (Round 2)
+#
+# Run:        nih-reporter run config/config_matchmaker.yaml --cores 1
+#
+# This config is Matchmaker-only: the PO set is derived from the Specific Aims
+# PDF via RePORTER Matchmaker (no manual PO list). Round-1 outputs in results/
+# are left untouched; this run writes to results_mm/.
+#
+# Based on config/config.yaml at commit 51ead73. Only output_dir, inputs, and
+# the matchmaker block differ.
+
+output_dir: results_mm
+
+# No input tables for this run - officers come from Matchmaker only.
+# (null entries are ignored by the workflow; Pazin / IGVF are NOT re-fetched.)
+inputs:
+  program_officers: null
+  opportunities: null
+  text_searches: null
+
+# Matchmaker-driven Phase 0.
+matchmaker:
+  enabled: true
+  aims_file: config/specific_aims.pdf   # text-layer PDF; up to 15,000 characters
+  active_only: true                     # match against currently funded projects only
+  group: ""                             # per-officer summaries, no combined group
+  selection:
+    # current    - credit each similar grant to the PO on its newest RePORTER record
+    # matchmaker - use the counts shown on the Matchmaker website
+    count_source: current
+    method: upper_percentile            # GitHub aca2ecd default: top 10% of qualified officers
+    value: 0.90                         # P90 cutoff => keep officers at or above it
+    min_projects: 2                     # floor: drop officers with <2 matched grants
+    max_officers: null                  # no hard cap
+
+# Filters applied to EVERY search.
+filters:
+  active_only: true
+  complete_grants: true
+  fiscal_years: []
+  agencies: []
+  activity_codes: []
+  exclude_subprojects: false
+  extra_criteria: {}
+
+api:
+  min_seconds_between_requests: 1.0
+  page_size: 500
+  grant_lookup_batch_size: 100
+  max_retries: 5
+  timeout_seconds: 120
+
+# Phase 2: summarise each grant file with a local LLM served by Ollama.
+# Unchanged from config/config.yaml - llama3.1:8b (~4.9 GB), same budgets.
+summarize:
+  enabled: true
+  ollama:
+    host: http://localhost
+    port: 11434
+    model: qwen3.8:27b
+    temperature: 0.2
+    num_ctx: 32768          # 128768 was a typo for 131072; 32768 gives ~30x headroom over ~1k-token digests and frees KV memory that was producing the 60-274s tail
+    timeout_seconds: 900
+    seed: 42
+    keep_alive: 30m
+    think: false            # body-level; disables Qwen3.8 reasoning. A/B: 29.0s -> 13.5s on a real grant. (options.chat_template_kwargs.enable_thinking is ignored by this Ollama build)
+  max_chars_per_call: 40000 # synthesis chunk cap. With num_ctx 32768, 40000 chars (~10-16k tokens in) + system + output stays safely under 32k (60000 was tight)
+  prompts:
+    grant_extraction: workflow/prompts/grant_extraction.txt
+    partial_synthesis: workflow/prompts/partial_synthesis.txt
+    portfolio_synthesis: workflow/prompts/portfolio_synthesis.txt
+
+# Study flashcards for each portfolio summary (Phase 1 of PR #4).
+# Text from the local model above; facts (counts, dollars, years, email) from the
+# cached grants + matchmaker emails. Rendering via Playwright + headless Chromium
+# (see steps 2-4 above); run `nih-reporter setup` once before this run.
+cards:
+  enabled: true
+  include: [program_officer]
+  size: [1920, 1080]
+  deck: true
+  prompt: workflow/prompts/flashcard.txt
