@@ -9,6 +9,8 @@
     nih-reporter models                           # Ollama models installed / used by the config
     nih-reporter cards results/summaries/         # flashcards (PNG/PDF) + deck.pptx
     nih-reporter setup                            # one-time: Chromium for the cards (inside the env)
+    nih-reporter setup --images                   # + check/download the image model (GPU node)
+    nih-reporter illustrate results/cards/        # (re)draw card illustrations
     nih-reporter atlas add results/summaries/     # officer network + atlas/network.html
     nih-reporter refresh my_project/config.yaml   # re-pull, re-run what changed, "what changed" report
     nih-reporter summarize results/grants/po_pazin_michael.json --model llama3.1:8b
@@ -74,13 +76,33 @@ def _snakemake_cmd(config_yaml: str, cores: int, dry_run: bool, refresh: bool, r
         cmd.append("-n")
     if refresh:
         cmd += ["--forcerun", "fetch_query", "matchmaker"]
-    cmd += ["--resources", "ollama=1", "atlas=1"]
+    cmd += ["--resources", "ollama=1", "atlas=1", "gpu=1"]
     return cmd + list(snakemake_args)
+
+
+def _lock_hint(config_yaml: str, code: int) -> None:
+    """After a failed run: explain a leftover Snakemake lock (from a run that was killed)."""
+    locks = Path(".snakemake") / "locks"
+    if code != 0 and locks.is_dir() and any(locks.iterdir()):
+        click.echo(click.style(
+            "\nSnakemake keeps a lock from a run that didn't finish (e.g. a killed job). If no other "
+            f"run on this folder is going, clear it with:\n  nih-reporter run {config_yaml} --unlock\n"
+            "then start the run again.", fg="yellow"), err=True)
 
 
 def _preflight(cfg: dict, dry_run: bool, retrieve_only: bool) -> None:
     wants_cards = ((cfg.get("cards") or {}).get("enabled") and (cfg.get("summarize") or {}).get("enabled")
                    and not retrieve_only and not dry_run)
+    image_cfg = (cfg.get("cards") or {}).get("image") or {}
+    if wants_cards and image_cfg.get("backend") == "diffusers":
+        try:
+            import torch
+            ok = torch.cuda.is_available()
+        except ImportError:
+            ok = False
+        if not ok:
+            click.echo(click.style("Note: cards.image.backend is diffusers but no CUDA GPU/PyTorch is visible "
+                                   "here: cards will be made without illustrations.", fg="yellow"), err=True)
     if wants_cards:
         # Fail fast (before hours of LLM work) if the card renderer can't start.
         from .browser import BrowserError, check
@@ -102,10 +124,13 @@ def _preflight(cfg: dict, dry_run: bool, retrieve_only: bool) -> None:
 @click.argument("snakemake_args", nargs=-1, type=click.UNPROCESSED)
 def run(config_yaml, cores, dry_run, refresh, retrieve_only, snakemake_args):
     cfg = yaml.safe_load(Path(config_yaml).read_text()) or {}
-    _preflight(cfg, dry_run, retrieve_only)
+    if "--unlock" not in snakemake_args:
+        _preflight(cfg, dry_run, retrieve_only)
     cmd = _snakemake_cmd(config_yaml, cores, dry_run, refresh, retrieve_only, snakemake_args)
     click.echo(" ".join(cmd))
-    sys.exit(subprocess.call(cmd))
+    code = subprocess.call(cmd)
+    _lock_hint(config_yaml, code)
+    sys.exit(code)
 
 
 @main.command("refresh", context_settings={"ignore_unknown_options": True},
@@ -134,6 +159,7 @@ def refresh_cmd(config_yaml, cores, dry_run, snakemake_args):
     started = datetime.now(timezone.utc).isoformat(timespec="seconds")
     click.echo(" ".join(cmd))
     code = subprocess.call(cmd)
+    _lock_hint(config_yaml, code)
     after = snapshot(out_dir, atlas_path)
     report = diff(before, after, started_at=started)
     meta = {"config": config_yaml, "started_at": started,
@@ -284,7 +310,9 @@ def summarize_cmd(grant_file, config_yaml, model, host, port, num_ctx, parallel,
 @click.option("--model", help="Override summarize.ollama.model")
 @click.option("--port", type=int, help="Override summarize.ollama.port")
 @click.option("--no-deck", is_flag=True, help="Skip deck.pptx / deck.pdf.")
-def cards_cmd(paths, config_yaml, out_dir, include, model, port, no_deck):
+@click.option("--images/--no-images", default=None,
+              help="Draw AI illustrations on the card fronts [default: on if cards.image.backend is set].")
+def cards_cmd(paths, config_yaml, out_dir, include, model, port, no_deck, images):
     from .cards import CardError, make_cards, load_emails, portfolio_kind
 
     cfg_all = yaml.safe_load(Path(config_yaml).read_text()) if Path(config_yaml).exists() else {}
@@ -312,19 +340,70 @@ def cards_cmd(paths, config_yaml, out_dir, include, model, port, no_deck):
     emails = load_emails(base.parent / "matchmaker")
     click.echo(f"Making {len(files)} card(s) with {ollama['model']} -> {out}")
     try:
+        from .illustrate import enabled as images_enabled
+        image_cfg = dict(card_cfg.get("image") or {})
+        if images and not images_enabled(image_cfg):
+            image_cfg["backend"] = "diffusers"
         res = make_cards(files, out, {"ollama": ollama, "prompt": card_cfg.get("prompt"),
-                                      "size": card_cfg.get("size")},
-                         emails=emails, deck=not no_deck)
+                                      "size": card_cfg.get("size"), "image": image_cfg},
+                         emails=emails, deck=not no_deck, images=images)
     except CardError as err:
         raise click.ClickException(str(err))
     click.echo(f"Done: {res['cards']} card(s)" + (f", deck with {res['slides']} slides" if res.get("slides") else "")
                + f" in {out}")
 
 
+@main.command("illustrate", help="(Re)draw the AI illustrations for existing cards (a cards/ folder), "
+                                 "then re-render the cards and deck. Use after changing cards.image "
+                                 "(model, style, steps) in the config.")
+@click.argument("cards_dir", type=click.Path(exists=True, file_okay=False))
+@click.option("--config", "config_yaml", default="config/config.yaml", show_default=True,
+              help="Takes cards.image.* and summarize.ollama.* from this config.")
+@click.option("--force", is_flag=True, help="Redraw even images that are cached.")
+@click.option("--no-render", is_flag=True, help="Only draw images; don't re-render cards/deck.")
+def illustrate_cmd(cards_dir, config_yaml, force, no_render):
+    from . import illustrate
+    from .cards import CardError, build_deck, render_cards
+    from .llm import OllamaClient
+    from .pipeline import read_json
+
+    cfg = (yaml.safe_load(Path(config_yaml).read_text()) or {}) if Path(config_yaml).exists() else {}
+    card_cfg = cfg.get("cards") or {}
+    icfg = dict(card_cfg.get("image") or {})
+    if not illustrate.enabled(icfg):
+        icfg["backend"] = "diffusers"
+    out = Path(cards_dir)
+    paths = sorted(p for p in out.glob("*.json") if not p.name.startswith("deck"))
+    if not paths:
+        raise click.UsageError(f"No card JSON files in {out}")
+    ollama = dict((cfg.get("summarize") or {}).get("ollama") or {})
+    ollama.setdefault("model", "unused")
+    client = OllamaClient.from_config(ollama)
+    try:
+        manifest = illustrate.illustrate_cards(paths, out, icfg, client, force=force)
+    except illustrate.ImageError as err:
+        raise click.ClickException(str(err))
+    click.echo(f"{len(manifest)} of {len(paths)} cards have an illustration ({out / 'images'})")
+    if no_render:
+        return
+    cards = [illustrate.merge_illustration(read_json(p), manifest, out) for p in paths]
+    try:
+        files = render_cards([(c, out / c["portfolio_id"]) for c in cards], tuple(card_cfg.get("size") or (1920, 1080)))
+        n = build_deck(list(zip(cards, files)), out / "deck.pptx", out / "deck.pdf")
+    except CardError as err:
+        raise click.ClickException(str(err))
+    click.echo(f"Re-rendered {len(cards)} cards and the deck ({n} slides). Update the network with: "
+               "nih-reporter atlas add <summaries/>")
+
+
 @main.command("setup", help="One-time setup check: installs headless Chromium for the flashcards inside "
                             "the active conda env (if missing) and checks that it starts.")
 @click.option("--no-install", is_flag=True, help="Only check; don't download Chromium.")
-def setup_cmd(no_install):
+@click.option("--images", is_flag=True, help="Also check the image model: PyTorch + CUDA + GPU support, "
+                                              "download the model (first time ~7 GB) and draw one test image.")
+@click.option("--config", "config_yaml", default="config/config.yaml", show_default=True,
+              help="For --images: takes cards.image.* (model, cache_dir) from this config.")
+def setup_cmd(no_install, images, config_yaml):
     import sys
 
     from .browser import BrowserError, check
@@ -339,6 +418,19 @@ def setup_cmd(no_install):
         click.echo("python-pptx OK")
     except ImportError:
         raise click.ClickException("python-pptx missing: rebuild the env from environment.yml")
+    if images:
+        from .illustrate import ImageError, check as check_images
+        cfg = (yaml.safe_load(Path(config_yaml).read_text()) or {}) if Path(config_yaml).exists() else {}
+        icfg = dict(((cfg.get("cards") or {}).get("image")) or {})
+        click.echo(f"Checking the image model {icfg.get('model') or 'stabilityai/stable-diffusion-xl-base-1.0'} "
+                   "(first run downloads it; this can take a while)...")
+        try:
+            info = check_images(icfg)
+        except ImageError as err:
+            raise click.ClickException(str(err))
+        click.echo(f"PyTorch {info['torch']} (CUDA {info['torch_cuda']}) on {info['device']} "
+                   f"({info['capability']}); fp16 OK: {info['fp16_matmul_ok']}")
+        click.echo(f"Test image drawn in {info['test_seconds']}s: {info['test_image']}")
     click.echo("Ready. For the summaries and cards, also check the model: nih-reporter models")
 
 

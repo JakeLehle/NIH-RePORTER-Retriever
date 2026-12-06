@@ -58,12 +58,18 @@ class FakeOllama(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
+        if self.path.startswith("/api/ps"):
+            self._send({"models": [{"name": "fake-model:latest"}]})
+            return
         self._send({"models": [{"name": "fake-model:latest"}, {"name": "nothink-model:latest"},
                                {"name": "nomic-embed-text:latest"}, {"name": "mxbai-embed-large:latest"}]})
 
     def do_POST(self):
         req = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         FakeOllama.calls.append(req)
+        if self.path.startswith("/api/generate"):          # unload request (keep_alive: 0)
+            self._send({"model": req.get("model"), "done": True, "done_reason": "unload"})
+            return
         if self.path.startswith("/api/embed"):
             texts = req["input"] if isinstance(req["input"], list) else [req["input"]]
             self._send({"model": req["model"], "embeddings": [fake_vector(t) for t in texts]})
@@ -73,6 +79,12 @@ class FakeOllama(BaseHTTPRequestHandler):
             return
         system = req["messages"][0]["content"]
         user = req["messages"][-1]["content"]
+        if "prompts for an image model" in system.lower():
+            m = re.search(r"THEMES: ([^\n]*)", user)
+            themes = (m.group(1) if m else "") or "biomedical research"
+            reply = {"prompt": f"A stylised scientific scene of {themes}, one central subject, soft light"}
+            self._send({"message": {"role": "assistant", "content": json.dumps(reply)}})
+            return
         if "name groups of nih program officers" in system.lower():
             themes = re.findall(r"Themes: ([^;\n]+)", user)
             top = max(set(themes), key=themes.count) if themes else "Mixed"

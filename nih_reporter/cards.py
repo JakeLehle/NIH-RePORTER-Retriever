@@ -407,11 +407,56 @@ CARD_CSS = """
 .nrcard .foot{position:absolute;left:72px;right:72px;bottom:18px;font-size:18px;color:#94a3b8;
  display:flex;justify-content:space-between;gap:24px}
 .nrcard .warn{color:#b45309}
+.nrcard .body.withimg{padding-top:30px;gap:48px}
+.nrcard .body.withimg .stats{margin-bottom:14px}
+.nrcard .col > .orgline.fit{height:60px;flex:none;color:#334155;line-height:1.3;margin-bottom:8px}
+.nrcard .orgline b{color:#2563eb;letter-spacing:.06em;text-transform:uppercase;font-size:.85em;margin-right:.4em}
+.nrcard .body.withimg h3{margin:4px 0 8px}
+.nrcard .col.illus{position:relative;border-radius:28px;overflow:hidden;background:#e2e8f0;flex:0 0 46%}
+.nrcard .col.illus img{width:100%;height:100%;object-fit:cover;display:block}
+.nrcard .illus-cap{position:absolute;right:14px;bottom:12px;font-size:16px;color:#fff;
+ background:rgba(15,23,42,.55);padding:3px 10px;border-radius:999px}
+.nrcard .cue.slim{margin:22px 72px 50px;padding:20px 40px;font-size:46px}
+.nrcard .cue.slim small{font-size:24px;margin-top:6px}
 .nrcard .clamped{box-shadow:inset 0 -14px 10px -10px rgba(180,83,9,.6)}
 """
 
 
+def _front_with_image(card: dict[str, Any]) -> str:
+    """Front layout when the card has an AI illustration: facts and charts on the left,
+    the picture filling the right column."""
+    o, f, ill = card["officer"], card["facts"], card["illustration"]
+    kind = card.get("kind", "program_officer").replace("_", " ")
+    sub = " · ".join(x for x in [o.get("institute"), o.get("email")] if x)
+    orgs = " · ".join(_esc(x) for x in f.get("top_organizations") or [])
+    who = "this officer" if card.get("kind") == "program_officer" else "this portfolio"
+    model = (ill.get("model") or "").split("/")[-1]
+    return f"""
+<div class="band"><p class="kind">{_esc(kind)}</p>
+<div class="name fit" data-max="76" data-min="44" data-field="name">{_esc(o.get('name'))}</div>
+<p class="sub">{_esc(sub)}</p></div>
+<div class="body withimg">
+ <div class="col">
+  <div class="stats">
+   <div class="stat"><b>{f.get('n_grants', 0)}</b><span>active grants</span></div>
+   <div class="stat"><b>{_money(f.get('total_award_latest_fy'))}</b><span>latest fiscal year</span></div>
+   <div class="stat"><b>{f.get('ending_within_2y', 0)}</b><span>ending by {f.get('ending_by_year')}</span></div>
+  </div>
+  <div class="orgline fit" data-max="22" data-min="15" data-field="organizations"><b>Top organizations</b> {orgs}</div>
+  <h3>Grant types</h3>{svg_bar(f.get('activity_codes') or {}, width=840, height=158, title='grant types')}
+  <h3>Project end years</h3>{svg_timeline(f.get('project_end_years') or {}, f.get('ending_by_year') or 0, width=840, height=150)}
+ </div>
+ <div class="col illus"><img src="{ill['data_uri']}" alt="illustration">
+  <span class="illus-cap">AI illustration{(' · ' + _esc(model)) if model else ''}</span></div>
+</div>
+<div class="cue slim">What does {who} fund?<small>Core questions · models &amp; approaches · themes</small></div>
+<div class="foot"><span>Data retrieved {_esc((f.get('retrieved_at') or '')[:10])}</span><span>NIH RePORTER Retriever</span></div>
+"""
+
+
 def _front(card: dict[str, Any]) -> str:
+    if (card.get("illustration") or {}).get("data_uri"):
+        return _front_with_image(card)
     o, f = card["officer"], card["facts"]
     kind = card.get("kind", "program_officer").replace("_", " ")
     sub = " · ".join(x for x in [o.get("institute"), o.get("email")] if x)
@@ -619,14 +664,24 @@ def build_deck(cards_and_files: list[tuple[dict[str, Any], dict[str, Path]]],
 
 def make_cards(summary_paths: list[str | Path], out_dir: str | Path, cfg: dict[str, Any],
                emails: dict[str, str] | None = None, deck: bool = True,
-               client: OllamaClient | None = None) -> dict[str, Any]:
-    """Build card JSON, render PNG/PDF and (optionally) the deck for many summaries."""
+               client: OllamaClient | None = None, images: bool | None = None) -> dict[str, Any]:
+    """Build card JSON, (optionally) draw illustrations, render PNG/PDF and the deck.
+    ``images`` defaults to whether cfg["image"]["backend"] is set."""
+    from . import illustrate
+
     out = Path(out_dir)
+    client = client or OllamaClient.from_config(cfg.get("ollama") or {})
     cards = []
     for sp in summary_paths:
         card = build_card(sp, cfg, client=client, emails=emails, cache_dir=out / "cache")
         write_json(card, out / f"{card['portfolio_id']}.json")
         cards.append(card)
+    if images is None:
+        images = illustrate.enabled(cfg.get("image"))
+    if images:
+        manifest = illustrate.illustrate_safely([out / f"{c['portfolio_id']}.json" for c in cards], out,
+                                                cfg.get("image"), client)
+        cards = [illustrate.merge_illustration(c, manifest, out) for c in cards]
     size = tuple(cfg.get("size") or DEFAULT_SIZE)
     files = render_cards([(c, out / c["portfolio_id"]) for c in cards], size)
     result: dict[str, Any] = {"cards": len(cards), "files": files}

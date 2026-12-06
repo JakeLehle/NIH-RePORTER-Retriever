@@ -6,3 +6,6 @@ __pycache__/
 .pytest_cache/
 *.pyc
 atlas/
+logs/
+atlas_*/
+*_pre_phase*/

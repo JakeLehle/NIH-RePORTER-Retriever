@@ -25,6 +25,7 @@ dependencies = [
 
 [project.optional-dependencies]
 test = ["pytest>=7"]
+images = ["torch>=2.4", "diffusers>=0.30", "transformers>=4.44", "accelerate", "safetensors", "pillow"]
 
 [project.scripts]
 nih-reporter = "nih_reporter.cli:main"

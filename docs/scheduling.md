@@ -34,39 +34,66 @@ new awards cluster around council rounds (roughly January, May and August–Sept
 `workflow/slurm/refresh.sbatch` starts Ollama on the node (unless it's already running),
 runs the refresh with the server profile (`profiles/server`), and stops Ollama afterwards.
 
-1. Edit the `#SBATCH` lines (partition, account, GPU type, time). If `ollama` isn't on
-   `PATH` inside batch jobs, set `OLLAMA_CMD`, e.g. `OLLAMA_CMD="module load ollama; ollama"`.
-   For a pipeline that uses your own long-running Ollama, set `OLLAMA_URL`.
+1. Check the `#SBATCH` lines (partition, account, GPU, time). The defaults are for UTSA
+   Arc: `gpu2v100` rejects `--mem`, and `--ntasks=1` is required. The script's paths are
+   variables you can override, e.g. `sbatch --export=ALL,ENV_BIN=...,OLLAMA_BIN_DIR=... ...`:
+
+   | Variable | Default (Arc) | What |
+   |---|---|---|
+   | `CONFIG` | `config/config_matchmaker.yaml` | pipeline config |
+   | `ENV_BIN` | `/work/sdz852/.conda/envs/nih-reporter/bin` | the conda env's `bin/` (`conda activate` doesn't work in Arc batch jobs) |
+   | `OLLAMA_BIN_DIR` | `/work/sdz852/.conda/envs/agentic-arc/bin` | folder with a **GPU** `ollama` (conda-forge's is CPU-only) |
+   | `OLLAMA_MODELS` | `/work/sdz852/ollama/models` | Ollama model store |
+   | `HF_HOME` | `/work/sdz852/hf_cache` | Hugging Face cache (card illustrations) |
+   | `OLLAMA_URL` | `http://localhost:11434` | use an Ollama that is already running |
+   | `RESUBMIT_EVERY` | unset | e.g. `30days`: schedule the next run (see 3a) |
+
 2. Try it once by hand:
    ```bash
    sbatch workflow/slurm/refresh.sbatch
    # another config:
    sbatch --export=ALL,CONFIG=config/other.yaml workflow/slurm/refresh.sbatch
    ```
-3. Schedule it. Use **either** option.
+3. Schedule it. Use **one** of these options; two at once means two refreshes.
 
-   **a. `scrontab`** (SLURM's own cron; jobs run as batch jobs at the scheduled time):
+   **a. Self-rescheduling job (recommended on Arc, no cron needed):**
+   ```bash
+   sbatch --export=ALL,RESUBMIT_EVERY=30days workflow/slurm/refresh.sbatch
+   ```
+   - Each run first submits the next one with `sbatch --begin=now+30days` (skipped if a
+     pending `nih-refresh` job already exists), then refreshes. A failed refresh doesn't
+     break the chain.
+   - See the queue with `squeue -u $USER -n nih-refresh`.
+   - Stop it with `scancel --name=nih-refresh --state=PENDING`.
+   - Any SLURM time format works for the interval (`4weeks`, `30days`).
+
+   **b. `scrontab`** (SLURM's own cron; **disabled on Arc**). On clusters that allow it:
    ```bash
    scrontab -e
    ```
    ```
    #SCRON --job-name=nih-refresh
-   #SCRON --time=08:00:00
+   #SCRON --time=04:00:00
    #SCRON --gres=gpu:1
    #SCRON --chdir=/work/sdz852/WORKING/NIH-RePORTER-Retriever
    # 03:17 on the 1st of every month
    17 3 1 * * workflow/slurm/refresh.sbatch
    ```
-   (`#SCRON` lines take the same options as `#SBATCH`; `scrontab` must be enabled on the cluster.)
+   (`#SCRON` lines take the same options as `#SBATCH`.)
 
-   **b. `cron` on a login node that submits the job:**
+   **c. `cron` on a login node that submits the job:**
    ```bash
-   crontab -e
+   crontab -e        # on a LOGIN node, not a compute node
    ```
    ```
    17 3 1 * * cd /work/sdz852/WORKING/NIH-RePORTER-Retriever && /usr/bin/sbatch workflow/slurm/refresh.sbatch >> logs/cron.log 2>&1
    ```
-   (cron has a minimal `PATH`: use the full path from `which sbatch`.)
+   - cron has a minimal `PATH`, so use the full path from `which sbatch`.
+   - A crontab lives only on the machine where it was installed. One installed on a compute
+     node (on Arc, the phase 3 entry went onto gpu030) fires only on that node, and can
+     vanish when the node is re-imaged. Install it on a login node instead, and check the
+     cluster allows user crontabs.
+   - If you switch to option a, remove the old entry: run `crontab -r` on gpu030.
 
 4. Read the result: `logs/refresh-<jobid>.out`, then `results_mm/refresh_report.md`.
 

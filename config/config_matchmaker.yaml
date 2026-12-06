@@ -80,6 +80,19 @@ cards:
   size: [1920, 1080]
   deck: true
   prompt: workflow/prompts/flashcard.txt
+  # Optional AI illustration on each card front (decorative). Needs a CUDA GPU and the
+  # image packages in environment.yml; check with `nih-reporter setup --images`.
+  image:
+    backend: diffusers               # none | diffusers
+    model: stabilityai/stable-diffusion-xl-base-1.0
+    vae: madebyollin/sdxl-vae-fp16-fix   # the stock SDXL VAE gives black images in fp16
+    steps: 30
+    size: 1024
+    guidance: 6.5
+    style: "clean editorial scientific illustration, soft lighting, muted palette, high detail"
+    cache_dir: /work/sdz852/hf_cache            # Hugging Face model cache (null = $HF_HOME / ~/.cache/huggingface)
+    device: cuda
+    prompt: workflow/prompts/image_prompt.txt
 
 atlas:
   enabled: true
