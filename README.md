@@ -1,10 +1,21 @@
 # NIH RePORTER Retriever
 
-A Snakemake pipeline that pulls every **currently funded** grant in a program officer's
-portfolio (or a funding opportunity's, or a consortium's) from the
-[NIH RePORTER API](https://api.reporter.nih.gov/), writes it all to readable JSON files,
-and then has a **local LLM (via Ollama)** summarise each portfolio: the questions being
-addressed, the approaches used, patterns, and where new work could fit.
+A Snakemake pipeline that finds the NIH program officers who fund work like yours, and
+then helps you learn their portfolios. It does six things:
+- pulls every **currently funded** grant in each officer's portfolio (or a funding
+  opportunity's, or a consortium's) from the [NIH RePORTER API](https://api.reporter.nih.gov/)
+  into readable JSON files;
+- has a **local LLM (via Ollama)** summarise each portfolio: the questions being addressed,
+  the approaches used, patterns, and where new work could fit;
+- turns each summary into a two-sided **study flashcard**, optionally with an
+  **AI illustration**, collected into a click-through PowerPoint deck;
+- links officers in a **similarity network** with named modules, in an interactive
+  `network.html` where clicking an officer opens their card;
+- keeps everything current with **scheduled refreshes**;
+- writes a "what changed" report after each refresh.
+
+Everything runs on your own machine or cluster: data from NIH RePORTER, text from your own
+Ollama models, and images from a local image model.
 
 ## Intended workflow
 
@@ -17,7 +28,15 @@ addressed, the approaches used, patterns, and where new work could fit.
    `results/grants/po_<name>.json` – all details and full abstracts (pure retrieval, no AI).
 3. A local LLM writes `results/summaries/po_<name>.md`: overview, research themes, the
    questions and approaches, patterns, and gaps / opportunities, citing grant numbers.
-4. Use the summaries to sharpen your aims and decide whom to contact.
+4. Each summary becomes a **flashcard** (front: facts, charts and an optional AI
+   illustration; back: focus, core questions, approaches, themes and a quiz), and all cards go
+   into `cards/deck.pptx` for click-through review.
+5. Every officer is added to the **officer atlas**, which links officers with similar
+   portfolios and groups them into named modules: open `atlas/network.html` and click
+   around.
+6. A monthly **refresh** keeps it all current and tells you what changed.
+
+Use the summaries and cards to sharpen your aims and decide whom to contact.
 
 The same works for a funding opportunity (RFA/PAR) or a consortium (its RFAs plus a
 text search for its name, rolled up into one combined portfolio).
@@ -27,17 +46,30 @@ text search for its name, rolled up into one combined portfolio).
 | 0. Matchmaker (optional) | Aims (.txt/.docx/.pdf) → similar grants → their current officers → ranked → cutoff → `matchmaker/program_officers.tsv` | Internet access to `reporter.nih.gov` |
 | 1. Retrieve | Input tables → RePORTER searches → complete grant records → one JSON grant file per search term (+ per group) → checked, listed in `grants/manifest.json` | Internet access to `api.reporter.nih.gov` |
 | 2. Summarise | `manifest.json` + each grant file → local LLM → `summaries/*.md` / `*.json` | [Ollama](https://ollama.com) running locally with a model pulled |
+| 3. Flashcards | summary → card text (LLM) + facts (data) → 1920×1080 PNG/PDF → `cards/deck.pptx` | Headless Chromium (installed into the conda env by `nih-reporter setup`) |
+| 3b. Illustrations (optional) | card → image prompt (LLM) → SDXL image on the card front | A CUDA GPU; image packages in the conda env |
+| 4. Officer atlas | summaries → embeddings → Spearman network → named modules → `atlas/network.html` | An Ollama embedding model (`nomic-embed-text`) |
+| Refresh | re-pull everything, re-run only what changed → `refresh_report.md` | Scheduling: SLURM (`workflow/slurm/refresh.sbatch`) or cron/systemd |
 
 ## Install
 
-Everything lives in one conda env (`environment.yml`): Snakemake, the Python packages,
-Playwright and the system libraries its headless Chromium needs. To rebuild cleanly:
+Everything lives in one conda env (`environment.yml`). It holds:
+- Snakemake and the Python packages;
+- Playwright, plus the system libraries its headless Chromium needs;
+- PyTorch (a CUDA 12 build, which V100s need) and `diffusers` for the optional card
+  illustrations.
+
+To rebuild cleanly:
 
 ```bash
 conda env remove -n nih-reporter               # if it exists
-conda env create -f environment.yml
+conda env create -f environment.yml            # on a node WITHOUT a GPU (e.g. a login node):
+                                               #   CONDA_OVERRIDE_CUDA=12.9 conda env create -f environment.yml
 conda activate nih-reporter
 nih-reporter setup     # one-time: downloads headless Chromium INTO this env and checks it starts
+nih-reporter setup --images --config config/config_matchmaker.yaml
+                       # optional, on a GPU node: checks PyTorch + CUDA + V100 support, downloads
+                       # the image model (~7 GB, once) and draws a test image
 
 # Summaries use Ollama (installed and run separately, https://ollama.com):
 ollama pull llama3.1:8b                  # or any model; set summarize.ollama.model in config.yaml
@@ -49,6 +81,11 @@ ollama serve                             # if not already running as a service
 The browser goes to `$CONDA_PREFIX/share/playwright-browsers`, so removing the env
 removes it too. If you skip `nih-reporter setup`, the first card render does the same
 download; `nih-reporter run` also checks the renderer before starting when cards are on.
+The image model goes to the Hugging Face cache (`cards.image.cache_dir`, else `$HF_HOME`,
+else `~/.cache/huggingface`); on a cluster, point it at shared storage (e.g.
+`/work/<you>/hf_cache`). Ollama is installed separately: the conda-forge `ollama` package
+is CPU-only, so keep your GPU build where it is (e.g. another env), and the SLURM script
+puts it on `PATH`.
 
 ## Quick start
 
@@ -62,9 +99,13 @@ nih-reporter run my_project/config.yaml --refresh          # re-query Matchmaker
 nih-reporter refresh my_project/config.yaml                # same, + a "what changed" report
 ```
 
+Then open `results/cards/deck.pptx` and `atlas/network.html`.
+
 `nih-reporter run` is a thin wrapper around
-`snakemake -s workflow/Snakefile --configfile <config> --cores 1 --resources ollama=1 [retrieve]`;
-anything after the config path that it doesn't recognise is passed to snakemake.
+`snakemake -s workflow/Snakefile --configfile <config> --cores 1 --resources ollama=1 atlas=1 gpu=1 [retrieve]`;
+anything after the config path that it doesn't recognise is passed to snakemake (e.g.
+`--profile profiles/server`, `--forcerun card_images`, `--unlock`). All commands are listed
+under [Command reference](#command-reference).
 
 ## Feeding in program officers
 
@@ -223,7 +264,22 @@ summarize:
     num_predict_digest: 1536  # cap on tokens per grant digest
   max_chars_per_call: 60000   # larger portfolios are read in parts, then combined
   parallel_requests: 1        # grant digests sent to Ollama at once (see "Speed")
+
+cards:
+  enabled: true               # flashcards (see "Flashcards")
+  include: [program_officer]
+  image:
+    backend: none             # none | diffusers  (see "Card illustrations")
+
+atlas:
+  enabled: true               # officer network (see "Officer network")
+  path: atlas
+  embed_model: nomic-embed-text
 ```
+
+`config/config.yaml` is the documented template, with images off. `config/config_matchmaker.yaml`
+is a full run from a Specific Aims PDF via Matchmaker, with images on and settings for the
+Arc cluster.
 
 **`active_only`** applies to every search. **`complete_grants`**: after each search,
 every grant it found is looked up again by its core project number (with the same
@@ -246,18 +302,23 @@ results/
 │   ├── {portfolio}.md            readable landscape summary + grant digest table
 │   ├── {portfolio}.json          same, structured: per-grant digests + synthesis
 │   └── cache/{model}/            per-grant digests, reused on reruns
+│   ├── cache/synthesis/          portfolio syntheses, reused when nothing changed
 ├── cards/                        study flashcards (program officers by default)
 │   ├── {portfolio}.json          card content + facts
-│   ├── {portfolio}_front.png     1920x1080 front: facts, charts, "What does this officer fund?"
+│   ├── {portfolio}_front.png     1920x1080 front: facts, charts, illustration, "What does this officer fund?"
 │   ├── {portfolio}_back.png      1920x1080 back: focus, questions, approaches, themes, quiz
 │   ├── {portfolio}.pdf           both sides
-│   └── deck.pptx, deck.pdf       all cards, front then back, sorted by last name
+│   ├── deck.pptx, deck.pdf       all cards, front then back, sorted by last name
+│   ├── images/                   AI illustrations ({hash}.png), prompts/, manifest.json
+│   └── cache/                    card text, reused when the summary didn't change
 ├── atlas_added/                  markers for the officer atlas steps (+ build.json)
 ├── raw/{search}.json             untouched API records + retrieval timestamp
 ├── database/                     portfolio.tsv (one row per grant), records.tsv,
 │                                 query_hits.tsv, portfolio.jsonl, nih_reporter.sqlite
 ├── reports/                      program_officer_summary.tsv, portfolios/{search}.md
+├── refresh_report.md             "what changed" in the latest refresh (+ refresh_reports/ history)
 └── logs/
+atlas/                            the officer atlas, shared by all runs (see "Officer network")
 ```
 
 ### Grant files (`grants/*.json`)
@@ -361,7 +422,7 @@ Facts and charts come only from the data. The text on the back is written by the
 local model in `summarize.ollama` from the existing summary (prompt:
 `workflow/prompts/flashcard.txt`); list lengths are capped, and any grant number the
 model cites that isn't in the portfolio is dropped from the examples and flagged on the
-card. Text that is too long ends with "…" rather than overflowing.
+card.
 
 ```bash
 nih-reporter cards results/summaries/              # all program-officer summaries
@@ -379,6 +440,51 @@ quiz, name) is measured in the browser: it starts at its largest font size and s
 until every wrapped line fits its box, so sentences are never cut off. The card font
 (Inter, bundled) is embedded, so text wraps the same on every machine. If text could not
 fit even at the smallest size, the run logs which field.
+
+### Card illustrations (optional)
+
+With `cards.image.backend: diffusers`, each card front gets an AI illustration in its
+right half. The facts and charts move to the left, and a small "AI illustration" label
+marks it. Images are **decorative**: they never change any facts, and a card whose image
+fails is made without one.
+
+How it works:
+1. The local LLM writes an image prompt from the card's focus, themes and models &
+   approaches (prompt: `workflow/prompts/image_prompt.txt`). It asks for one clear
+   scientific subject, with no text, labels or people. The prompt is cached like the card text.
+2. Ollama is asked to unload its models, freeing the GPU.
+3. **SDXL 1.0** (`stabilityai/stable-diffusion-xl-base-1.0`, fp16, 1024×1024, 30 steps,
+   with the fp16-safe VAE `madebyollin/sdxl-vae-fp16-fix`) draws all cards in one job.
+   That's about 10–20 s per image on a V100, after loading the model once.
+4. Images are cached by model, prompt, style, steps, size and a per-officer seed. An
+   unchanged card is never redrawn, and a refresh draws only new or changed cards.
+
+The images show on the PNG/PDF cards, in the deck, and in `network.html`, embedded as
+small JPEGs so the files stay self-contained.
+
+```yaml
+cards:
+  image:
+    backend: diffusers        # none | diffusers
+    model: stabilityai/stable-diffusion-xl-base-1.0
+    vae: madebyollin/sdxl-vae-fp16-fix
+    steps: 30
+    size: 1024
+    guidance: 6.5
+    style: "clean editorial scientific illustration, soft lighting, muted palette, high detail"
+    cache_dir: /work/<you>/hf_cache   # Hugging Face model cache (shared storage on a cluster)
+```
+
+```bash
+nih-reporter setup --images --config config/config_matchmaker.yaml   # check + download, once
+nih-reporter illustrate results_mm/cards/ --config config/config_matchmaker.yaml
+        # (re)draw the images and re-render the cards + deck, e.g. after changing style or model
+```
+
+**Changing the look.** Edit `style`, `steps` or `guidance`, then run `nih-reporter illustrate`.
+To try another model, set `model` to any diffusers text-to-image model on Hugging Face
+(clear `vae` if it isn't an SDXL model). FLUX is built for bf16, which V100s handle poorly,
+and it needs memory offloading to fit; SDXL is the default for that reason.
 
 ## Refreshing and scheduling
 
@@ -399,9 +505,19 @@ Unchanged work is cached, so a quiet month costs little more than the download:
 - the atlas adds versions only for changed summaries.
 
 To run it monthly on the cluster, `workflow/slurm/refresh.sbatch` starts Ollama on the GPU
-node, runs the refresh with the server profile (`profiles/server`) and stops Ollama. Submit
-it from `scrontab` or `cron`; cron and systemd examples for non-SLURM machines are there
-too. See **[docs/scheduling.md](docs/scheduling.md)**.
+node, runs the refresh with the server profile (`profiles/server`) and stops Ollama. The
+simplest schedule needs no cron at all:
+
+```bash
+sbatch --export=ALL,RESUBMIT_EVERY=30days workflow/slurm/refresh.sbatch
+```
+
+Each run submits the next one (`sbatch --begin=now+30days`) before it starts working, so a
+failed refresh doesn't break the chain. Stop it with
+`scancel --name=nih-refresh --state=PENDING`. The script's paths (conda env, the
+Ollama binary, model stores) are overridable variables, and their defaults are for Arc.
+`scrontab`, cron on a login node, and cron or systemd timers for machines without SLURM are
+all in **[docs/scheduling.md](docs/scheduling.md)**.
 
 ## Officer network (atlas)
 
@@ -463,6 +579,43 @@ card is made, and the network is rebuilt at the end. Settings: `atlas.path`,
 (higher = more, smaller modules), `seed`, `center`. Changing `embed_model` re-embeds from
 the texts stored in the atlas; no re-summarising needed.
 
+## Command reference
+
+| Command | What it does |
+|---|---|
+| `nih-reporter create-config DIR` | Starter project: config.yaml, input tables, aims template |
+| `nih-reporter list-queries CONFIG` | Show the searches a config resolves to (no API calls) |
+| `nih-reporter run CONFIG [--cores N] [--retrieve-only] [--refresh] [-n]` | Run the pipeline (extra args go to snakemake) |
+| `nih-reporter refresh CONFIG` | Re-pull everything, re-run what changed, write `refresh_report.md` |
+| `nih-reporter search --po NAME / --po-file F / --opportunity ID / --text T` | One-off retrieval without a config |
+| `nih-reporter matchmaker AIMS(.txt/.docx/.pdf) [--method ...]` | Find officers for your aims; preview the cutoff (`selection.md`) |
+| `nih-reporter summarize GRANT_FILE --model M` | Summarise one grant file |
+| `nih-reporter cards SUMMARIES [--images/--no-images] [--no-deck]` | Flashcards + deck from summaries |
+| `nih-reporter illustrate CARDS_DIR [--force]` | (Re)draw card illustrations, re-render cards + deck |
+| `nih-reporter atlas add SUMMARIES` / `build` / `list` / `remove KEY` / `view` | The officer atlas and `network.html` |
+| `nih-reporter models [--config]` | Ollama models installed, and the one the config uses |
+| `nih-reporter setup [--images]` | One-time checks: Chromium for cards; with `--images`, PyTorch/CUDA + image model |
+
+## Troubleshooting
+
+- **"Snakemake keeps a lock" after a run was killed.** If no other run on that folder is
+  going, run `nih-reporter run CONFIG --unlock`, then start again.
+- **Cards fail to render.** Run `nih-reporter setup`. It reinstalls Chromium inside the env
+  and prints the exact error, e.g. a missing system library (the env ships fallbacks).
+- **`setup --images` says the PyTorch build has no kernels for the GPU.** The env needs a
+  CUDA 12 PyTorch build (V100 = sm_70; CUDA 13 builds dropped it). Rebuild the env from
+  `environment.yml`, with `CONDA_OVERRIDE_CUDA=12.9` if you build it on a node without a GPU.
+- **The image model download fails on a compute node.** Some clusters block the internet
+  there. Run `nih-reporter setup --images` once where huggingface.co is reachable, with the
+  same `cache_dir` on shared storage.
+- **Turned images on, but existing cards didn't change.** Run
+  `nih-reporter illustrate results/cards/`, or
+  `nih-reporter run CONFIG --forcerun card_images card_render`.
+- **Out of GPU memory in the image step.** Ollama should be unloaded automatically; check
+  that nothing else is using the GPU, or lower `cards.image.size` to 768.
+- **A summary cites grant numbers that aren't in the portfolio.** It's flagged at the top
+  of the report. Larger models do this less (see "Speed").
+
 ## Notes on the data
 
 * RePORTER returns one record per *application* (each fiscal year, supplement and
@@ -481,10 +634,13 @@ the texts stored in the atlas; no re-summarising needed.
 config/                 example config.yaml + input tables
 workflow/Snakefile      [matchmaker checkpoint] → query_spec → fetch_query → grant_file / group_grant_file
                         → check_grant_files → summarize_portfolio
-                        → card_content → card_render → card_deck
+                        → card_content → [card_images] → card_render → card_deck
                         → atlas_add (per officer) → atlas_build
                         (+ flatten_query, build_database, reports)
-workflow/prompts/       LLM prompt templates
+workflow/prompts/       LLM prompt templates (summaries, flashcard, image prompt, module names)
+workflow/slurm/         refresh.sbatch: scheduled refresh on a SLURM GPU node
+profiles/server/        Snakemake profile for unattended runs
+docs/                   scheduling.md, CHECKLIST.md, PLAN_cards_atlas.md
 nih_reporter/
   api.py                RePORTER client (paging, retries, throttle)
   queries.py            input tables + filters → searches
@@ -496,9 +652,11 @@ nih_reporter/
   documents.py          read aims text from .txt / .docx / .pdf
   matchmaker.py         Matchmaker query, current-officer counts, cutoff selection
   cards.py              flashcard content, SVG charts, HTML template, PNG/PDF rendering, deck
+  illustrate.py         card illustrations: LLM image prompts, SDXL via diffusers, cache, manifest
   browser.py            headless Chromium inside the conda env (install on demand, checks)
   atlas.py              officer atlas: SQLite store, embeddings, similarity, modules, build
   viewer.py             self-contained network.html (templates/network.html, assets/js/vis-network)
+  refresh.py            refresh snapshots, "what changed" diff and report
   cli.py                nih-reporter command
 tests/                  offline tests (fake RePORTER / Matchmaker responses + fake Ollama server)
 ```

@@ -143,7 +143,16 @@ server's A/B test found reasoning output ("thinking") was the main cost.
       results_mm/refresh_reports/, sbatch Ollama start/stop logic verified
       (job started its own Ollama on gpu031 and killed it on exit), scheduled via
       login-node cron (scrontab is disabled on this cluster).
-- [ ] Phase 4: AI illustrations (needs an image model choice).
+- [x] Phase 4 in code (2026-12-06): card illustrations (SDXL 1.0 + fp16 VAE via diffusers,
+      LLM-written prompts, Ollama unloaded first, cached), front layout with image, images in
+      deck + network.html, `nih-reporter illustrate`, `setup --images`; housekeeping
+      (untracked run artefacts, sbatch variables, RESUBMIT_EVERY, unlock hint); README final pass.
+- [ ] **On the server:** rebuild the env (`CONDA_OVERRIDE_CUDA=12.9` if on a login node);
+      `nih-reporter setup --images --config config/config_matchmaker.yaml` on a GPU node
+      (sm_70 must be in the arch list; downloads ~7 GB once); then
+      `nih-reporter refresh config/config_matchmaker.yaml` (draws 7 images) and a second
+      refresh (draws 0); check cards, deck and network.html; switch scheduling to
+      `RESUBMIT_EVERY=30days` and remove the gpu030 crontab.
 
 ### Later: speed and upkeep
 - [ ] Decide if the summary time is worth it once quality is graded.
