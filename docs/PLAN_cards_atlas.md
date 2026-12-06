@@ -242,12 +242,57 @@ module_name), `build.json` (params, counts, modularity), and **`{atlas}/network.
       `nih-reporter refresh`).
 - [x] **P3.5** Tests, README, CHECKLIST, PR.
 
-### Phase 4: AI illustrations (PR, after the user names an image model)
-- [ ] **P4.1** `cards.image.backend`: `diffusers` (local FLUX.1-schnell / SDXL-Turbo) or
-      `comfyui` (HTTP API). Prompt built from themes and models (no text in the image).
-      Unload Ollama first (`keep_alive: 0` request). Run after all text steps, with
-      `resources: gpu=1`. Cache by prompt hash. Image placed in the card front's image slot.
-- [ ] **P4.2** Tests with a fake backend; README; PR.
+### Phase 4: AI illustrations on the cards (PR "Card illustrations with a local image model")
+
+Status: **plan drafted 2026-12-06, awaiting approval.** User: "any popular vision model that
+fits on our GPU cards; I can switch later." Hardware: Tesla V100S 32 GB (sm_70: fp16 yes,
+bf16 effectively no), shared with Ollama (qwen3.8:27b uses ~25 GB of one card).
+
+**Decisions (proposed, D11-D18):**
+
+| # | Decision |
+|---|---|
+| D11 | **Default model: SDXL 1.0 base** (`stabilityai/stable-diffusion-xl-base-1.0`, CreativeML Open RAIL++-M, not gated, so no Hugging Face token). fp16 on V100, 1024×1024, 30 steps, about 10-20 s/image, ~10 GB VRAM. Use the **fp16-safe VAE** `madebyollin/sdxl-vae-fp16-fix` (the stock SDXL VAE overflows in fp16 and gives black images). FLUX is not the default: it is built for bf16 (poor on V100) and needs CPU offload to fit (slow, fragile). The model is a setting (`cards.image.model`), so FLUX.1-schnell / SD3.5 can be tried later. |
+| D12 | **Backend `diffusers`, in-process, in the main conda env** (user rule: all software in environment.yml). Add from conda-forge: `pytorch` **pinned to a CUDA 12 build** (`cuda-version >=12,<13`: conda-forge's CUDA 13.x PyTorch builds drop Volta/sm_70), `diffusers`, `transformers`, `accelerate`, `safetensors`, `pillow`. Backend `none` stays the default in config.yaml (cards render exactly as now); config_matchmaker.yaml turns `diffusers` on. `comfyui` backend: deferred (not needed). |
+| D13 | **Weights cache** on the shared filesystem: `cards.image.cache_dir` (default `$HF_HOME` else `~/.cache/huggingface`); Arc: `/work/sdz852/hf_cache`, set in config_matchmaker.yaml + exported in refresh.sbatch. One-time download about 7 GB from huggingface.co. `nih-reporter setup --images` pre-downloads and test-generates one image. |
+| D14 | **GPU sharing:** the image step runs after the card text, and before loading SDXL it asks Ollama to unload its models (`/api/ps`, then `keep_alive: 0` per model) so SDXL has the card. Snakemake: `card_image` uses `resources: ollama=1` (never concurrent with LLM jobs) plus a new `gpu=1`. The pipeline loads SDXL once per job and renders all of a run's images in one `card_images` job (batch rule, not per officer: loading SDXL costs ~30-60 s). Later LLM steps (atlas naming/embeds) reload Ollama models on their own. |
+| D15 | **Prompt:** the local LLM writes one image prompt per card (cached like card text) from the card's themes, models & approaches and focus. Asked for: "editorial scientific illustration, one clear subject, no text/letters/labels/logos, no people or faces". Plus a fixed style suffix (`cards.image.style`) and a fixed negative prompt (text, letters, watermark, signature, logo, faces, people, gore, low quality). Seed = hash(portfolio id) so images are stable across runs. |
+| D16 | **Caching:** `cards/images/{sha}.png`, where sha covers model + VAE + prompt + negative + style + seed + steps + size. An unchanged card (cached text, so cached prompt) is not re-drawn on refresh. Changing the model or style re-draws. |
+| D17 | **Placement:** the image goes on the **front**, filling the right column (rounded, object-fit: cover, ~820×520). Top organizations move under the stats on the left; the end-year timeline moves under grant types. A tiny "AI illustration" caption sits in the corner. With no image the front looks exactly as now. The image is embedded in the card HTML as a downscaled JPEG data URI (768 px, q≈85, ~100 KB), so the PNG/PDF cards, deck and **network.html** all show it and stay self-contained (network.html grows ~100 KB/officer). |
+| D18 | Images are **decorative, not informational**: they don't affect any facts; failures never fail the pipeline (warning + card without image). |
+
+**Housekeeping in the same PR (from the phase 3 review):**
+- **H1** Stop tracking run artefacts committed in PR #9: `git rm -r --cached atlas_pre_phase3/ logs/` (files stay on disk) and add `logs/`, `atlas_*/`, `*_pre_phase*/` to `.gitignore`.
+- **H2** `refresh.sbatch`: keep the Arc settings (`--ntasks=1`, no `--mem`, `gpu2v100`, account) but make the hard-coded paths overridable: `ENV_BIN` (default the nih-reporter env bin), `OLLAMA_BIN_DIR` (default the agentic-arc env bin, since the conda-forge `ollama` is CPU-only, so GPU Ollama stays outside the env), `OLLAMA_MODELS`, `HF_HOME`.
+- **H3** Self-rescheduling: `RESUBMIT_EVERY` (e.g. `30days`): at the end, the job submits its own next run with `sbatch --begin=now+$RESUBMIT_EVERY` (SLURM-only scheduling; no cron needed). Documented as the recommended option on Arc, where scrontab is disabled and the cron entry ended up on a compute node (gpu030), not a login node. docs/scheduling.md updated; note to remove the gpu030 crontab if switching.
+- **H4** `nih-reporter run/refresh`: if Snakemake reports a stale lock, print the `--unlock` hint (instead of the raw error).
+
+**Steps:**
+- [ ] **P4.0** Housekeeping H1-H4 (+ tests for H4).
+- [ ] **P4.1** environment.yml: pytorch (CUDA 12 pin) + diffusers stack (D12); pyproject optional extra `images`. Server check script `nih-reporter setup --images`: prints torch version, `torch.cuda.is_available()`, device name, `torch.cuda.get_arch_list()` must include `sm_70`; one fp16 matmul; then downloads SDXL+VAE and draws one 512px test image (timed).
+- [ ] **P4.2** `nih_reporter/illustrate.py`: `image_prompt(card, cfg, client, cache_dir)` (LLM, cached), `ImageBackend` protocol + `DiffusersBackend` (lazy import; `StableDiffusionXLPipeline.from_pretrained(model, vae=AutoencoderKL(fp16-fix), torch_dtype=float16, variant="fp16")`, `enable_vae_tiling`, seeded `torch.Generator`), `NoneBackend`, `FakeBackend` (tests: draws a gradient with Pillow); `unload_ollama(client)`; `illustrate_cards(cards, out_dir, cfg, client) -> {pid: path}` with the D16 cache; `thumb_data_uri(path, 768)`.
+- [ ] **P4.3** cards.py: `illustration` ({path, prompt, model}) merged into the card dict from the image manifest; front layout with image (D17); no-image layout unchanged; fit rules still hold (re-check worst case). `nih-reporter cards` / `atlas add` read `cards/images/manifest.json` when present.
+- [ ] **P4.4** Snakefile: `card_images` batch rule between `card_content` and `card_render` when `cards.image.backend != none` (inputs: all card JSONs; output: `cards/images/manifest.json` = {pid: {path, prompt, model, sha}}; it does **not** modify the card JSONs, which belong to `card_content`). `card_render`, `card_deck` and `atlas_add` take the manifest as an extra input and merge `illustration` into the card at render/add time (so the viewer shows it). Resources `ollama=1, gpu=1`; `run` passes `gpu=1`.
+- [ ] **P4.5** CLI: `nih-reporter cards ... --images/--no-images`; `nih-reporter illustrate <cards dir>` (re-draw only images, e.g. after changing the model/style); `setup --images`.
+- [ ] **P4.6** Config blocks (config.yaml: backend none; config_matchmaker.yaml: diffusers + Arc cache dir):
+  ```yaml
+  cards:
+    image:
+      backend: none               # none | diffusers
+      model: stabilityai/stable-diffusion-xl-base-1.0
+      vae: madebyollin/sdxl-vae-fp16-fix
+      steps: 30
+      size: 1024
+      guidance: 6.5
+      style: "clean editorial scientific illustration, soft lighting, muted palette, high detail"
+      cache_dir: null              # Hugging Face cache; Arc: /work/sdz852/hf_cache
+      device: cuda
+  ```
+- [ ] **P4.7** Tests (FakeBackend + fake Ollama): prompt build/cache, image cache key, unload call, front layout with/without image at 1920×1080 (no clamping), deck + viewer include the thumbnail, failure → card without image, Snakemake e2e with the fake backend, `setup --images` with torch absent (clear message). Real SDXL is not run in this container (no GPU): server test.
+- [ ] **P4.8** README "Card illustrations", docs/scheduling.md (H3), CHECKLIST, PR.
+- Acceptance (server): `setup --images` passes on gpu2v100 (sm_70 in arch list, test image drawn); a full run draws 7 images in about 3 min total (after the one-time download), cards/deck/network.html show them; a second refresh draws 0 images; Ollama summaries still work after the image step.
+
+**Risks:** conda-forge PyTorch CUDA 12.9 build might lack sm_70 kernels, so P4.1's check catches it; fallback is pinning an older PyTorch (e.g. 2.7, CUDA 12.6) or the pip CUDA 12.6 wheel. The first download needs huggingface.co reachable from the compute node (else pre-download on the login node into the shared cache). Image quality is subjective: style/model are settings, `nih-reporter illustrate` re-draws without touching anything else.
 
 ### Phase 5 (later): PI network
 - Reuse `grants`/`grant_vectors`: PI ↔ officer bipartite counts, PIs repeatedly funded per
@@ -256,6 +301,8 @@ module_name), `build.json` (params, counts, modularity), and **`{atlas}/network.
 ## 7. Server test notes (hand to the server agents per phase)
 - P1: rebuild env from environment.yml; `nih-reporter setup`; `nih-reporter cards results_mm/summaries/`;
   open `results_mm/cards/deck.pptx`; check text fits, facts are correct, and quiz quality.
+- P4: rebuild env (pytorch CUDA 12 + diffusers); `nih-reporter setup --images`; full run with
+  config_matchmaker.yaml; check images on cards/deck/network.html; second refresh draws 0 images.
 - P2: `ollama pull nomic-embed-text`; `nih-reporter atlas add results_mm/summaries/ && nih-reporter atlas build`;
   open `atlas/network.html`; click nodes; run Matchmaker on a second aims page and add it
   to grow the atlas.
@@ -277,3 +324,4 @@ module_name), `build.json` (params, counts, modularity), and **`{atlas}/network.
 - 2026-12-05: Phase 3 started (user validated phase 2 on the server: 7 officers, 3 modules, NCI immunotherapy cluster coheres, NIDCR separate). P3.1 done: synthesis cache (summaries/cache/synthesis/{pid}.json, key excludes retrieval date), card-text cache (cards/cache/{pid}.json), atlas versions keyed on summarize.content_sha (content, not file timestamps). 81 tests. Next: P3.3 module names, then P3.2 refresh.
 - 2026-12-05: P3.2 nih_reporter/refresh.py + `nih-reporter refresh` (snapshot -> forced run -> diff -> refresh_report.md + refresh_reports/); P3.3 module names (prompts/module_name.txt, module_names table cached by members+versions, singletons = top theme; modules.tsv, build.json, viewer); P3.4 profiles/server/config.yaml, workflow/slurm/refresh.sbatch, docs/scheduling.md; P3.5 tests (88) + README. E2E: two refreshes on live data, second = 0 digests/0 syntheses run, atlas no new versions. Phase 3 complete -> PR. Next: user's server test; Phase 4 (AI illustrations) needs the user's image model.
 - 2026-12-05: Phase 3 validated on the cluster (gpu2v100): refresh ×3 (2 in-session + 1 sbatch on gpu031), 467 digests and 7 syntheses from cache by the 2nd/3rd runs, 0 new atlas versions from the 2nd run on, 3 model-named modules rendered in network.html, sbatch started+killed its own Ollama (start+stop logic verified), scheduled monthly via login-node cron (scrontab disabled here). 88/88 tests.
+- 2026-12-06: reviewed PR #9 (phase 3 validated on Arc; committed run artefacts atlas_pre_phase3/ + logs/ -> H1; sbatch paths hard-coded -> H2; cron landed on compute node gpu030 -> H3 self-resubmit). Phase 4 plan written (D11-D18, H1-H4, P4.0-P4.8): SDXL base + fp16-fix VAE via diffusers in the main env, pytorch pinned to CUDA 12 (conda-forge CUDA 13 drops sm_70), Ollama unloaded before image step, one batch image job, LLM-written prompts, cached images, image on card front, embedded thumbnails. Awaiting user approval.
