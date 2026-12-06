@@ -664,14 +664,24 @@ def build_deck(cards_and_files: list[tuple[dict[str, Any], dict[str, Path]]],
 
 def make_cards(summary_paths: list[str | Path], out_dir: str | Path, cfg: dict[str, Any],
                emails: dict[str, str] | None = None, deck: bool = True,
-               client: OllamaClient | None = None) -> dict[str, Any]:
-    """Build card JSON, render PNG/PDF and (optionally) the deck for many summaries."""
+               client: OllamaClient | None = None, images: bool | None = None) -> dict[str, Any]:
+    """Build card JSON, (optionally) draw illustrations, render PNG/PDF and the deck.
+    ``images`` defaults to whether cfg["image"]["backend"] is set."""
+    from . import illustrate
+
     out = Path(out_dir)
+    client = client or OllamaClient.from_config(cfg.get("ollama") or {})
     cards = []
     for sp in summary_paths:
         card = build_card(sp, cfg, client=client, emails=emails, cache_dir=out / "cache")
         write_json(card, out / f"{card['portfolio_id']}.json")
         cards.append(card)
+    if images is None:
+        images = illustrate.enabled(cfg.get("image"))
+    if images:
+        manifest = illustrate.illustrate_safely([out / f"{c['portfolio_id']}.json" for c in cards], out,
+                                                cfg.get("image"), client)
+        cards = [illustrate.merge_illustration(c, manifest, out) for c in cards]
     size = tuple(cfg.get("size") or DEFAULT_SIZE)
     files = render_cards([(c, out / c["portfolio_id"]) for c in cards], size)
     result: dict[str, Any] = {"cards": len(cards), "files": files}

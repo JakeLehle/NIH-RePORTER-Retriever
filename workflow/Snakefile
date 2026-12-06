@@ -22,6 +22,7 @@ Officer atlas, if atlas.enabled (needs summaries; uses cards when present):
 Flashcards, if cards.enabled (needs summaries):
     summaries/{portfolio}.json -> cards/{portfolio}.json -> cards/{portfolio}_front.png,
     _back.png, .pdf -> cards/deck.pptx + deck.pdf
+    (+ if cards.image.backend: cards/*.json -> cards/images/manifest.json, drawn on the fronts)
 
 Run from the repository root:
     snakemake -s workflow/Snakefile --configfile config/config.yaml --cores 1 --resources ollama=1
@@ -41,6 +42,7 @@ from nih_reporter.queries import QuerySpec, build_queries, groups_of
 from nih_reporter import pipeline, database, reports, landscape, summarize, matchmaker
 from nih_reporter.documents import read_document
 from nih_reporter import cards
+from nih_reporter import illustrate
 from nih_reporter import atlas as nratlas
 from nih_reporter.llm import OllamaClient
 
@@ -78,6 +80,9 @@ CARDS_CFG = config.get("cards") or {}
 CARDS = bool(CARDS_CFG.get("enabled", False)) and SUMMARIZE
 CARD_KINDS = set(CARDS_CFG.get("include") or ["program_officer"])
 CARD_SIZE = tuple(CARDS_CFG.get("size") or cards.DEFAULT_SIZE)
+IMAGE_CFG = CARDS_CFG.get("image") or {}
+IMAGES = CARDS and illustrate.enabled(IMAGE_CFG)
+IMAGE_MANIFEST = OUT / "cards" / "images" / "manifest.json"
 
 
 ATLAS_CFG = config.get("atlas") or {}
@@ -424,17 +429,51 @@ rule card_content:
             release(h)
 
 
+# Optional AI illustrations (cards.image.backend): one batch job for all cards, so the
+# image model loads once. Runs after all card text (Ollama is asked to unload first) and
+# writes images/manifest.json; the card JSONs themselves are not modified.
+rule card_images:
+    input:
+        lambda wc: [OUT / "cards" / f"{p}.json" for p in card_portfolios()],
+    output:
+        IMAGE_MANIFEST,
+    params:
+        cfg=json.dumps(IMAGE_CFG, sort_keys=True),
+    log:
+        OUT / "logs" / "cards" / "images.log",
+    resources:
+        ollama=1,
+        gpu=1,
+    run:
+        h = log_to(log[0])
+        try:
+            client = OllamaClient.from_config(SUMMARIZE_CFG.get("ollama") or {})
+            illustrate.illustrate_safely(list(input), OUT / "cards", IMAGE_CFG, client)
+        finally:
+            release(h)
+
+
+def card_render_inputs(wildcards):
+    d = {"card": OUT / "cards" / f"{wildcards.pid}.json"}
+    if IMAGES:
+        d["images"] = IMAGE_MANIFEST
+    return d
+
+
 rule card_render:
     wildcard_constraints:
         pid="(?:po|opp|txt|group)_[A-Za-z0-9_\\-]+",
     input:
-        OUT / "cards" / "{pid}.json",
+        unpack(card_render_inputs),
     output:
         OUT / "cards" / "{pid}_front.png",
         OUT / "cards" / "{pid}_back.png",
         OUT / "cards" / "{pid}.pdf",
     run:
-        cards.render_cards([(pipeline.read_json(input[0]), OUT / "cards" / wildcards.pid)], CARD_SIZE)
+        card = pipeline.read_json(input.card)
+        if IMAGES:
+            card = illustrate.merge_illustration(card, pipeline.read_json(input.images), OUT / "cards")
+        cards.render_cards([(card, OUT / "cards" / wildcards.pid)], CARD_SIZE)
 
 
 rule card_deck:
@@ -461,6 +500,8 @@ def atlas_add_inputs(wildcards):
          "grant": OUT / "grants" / f"{wildcards.pid}.json"}
     if CARDS:
         d["card"] = OUT / "cards" / f"{wildcards.pid}.json"
+    if IMAGES:
+        d["images"] = IMAGE_MANIFEST
     return d
 
 
@@ -488,7 +529,8 @@ rule atlas_add:
             client = OllamaClient.from_config(SUMMARIZE_CFG.get("ollama") or {})
             with nratlas.Atlas(ATLAS_PATH) as store:
                 res = store.add_summary(input.summary, ATLAS_CFG, client, grant_path=input.grant,
-                                        card_path=getattr(input, "card", None))
+                                        card_path=getattr(input, "card", None),
+                                        image_manifest=getattr(input, "images", None))
             pipeline.write_json(res, output[0])
         finally:
             release(h)

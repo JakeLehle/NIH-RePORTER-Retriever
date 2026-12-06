@@ -128,7 +128,8 @@ class Atlas:
     # ---- adding
 
     def add_summary(self, summary_path: str | Path, cfg: dict[str, Any], client: OllamaClient,
-                    grant_path: str | Path | None = None, card_path: str | Path | None = None) -> dict[str, Any]:
+                    grant_path: str | Path | None = None, card_path: str | Path | None = None,
+                    image_manifest: str | Path | None = None) -> dict[str, Any]:
         """Add (or update) one officer from its summary JSON. Embeds only grant texts not
         already embedded with this model. Returns {po_key, version_id, new_version, embedded}."""
         cfg = config(cfg)
@@ -143,6 +144,12 @@ class Atlas:
             guess = summary_path.parent.parent / "cards" / f"{pid}.json"
             card_path = guess if guess.exists() else None
         card = read_json(card_path) if card_path and Path(card_path).exists() else None
+        if card:  # add the card's AI illustration (if any) so network.html shows it
+            from .illustrate import merge_illustration
+            cards_dir = Path(card_path).parent
+            mpath = Path(image_manifest) if image_manifest else cards_dir / "images" / "manifest.json"
+            if mpath.exists():
+                card = merge_illustration(card, read_json(mpath), cards_dir)
         if grant_path is None:
             src = (summary.get("summary") or {}).get("source_file")
             for cand in [summary_path.parent.parent / "grants" / f"{pid}.json", Path(src) if src else None]:

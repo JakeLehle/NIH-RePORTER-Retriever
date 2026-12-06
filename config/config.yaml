@@ -110,6 +110,19 @@ cards:
   size: [1920, 1080]                # px; 16:9 = a PowerPoint slide
   deck: true                        # cards/deck.pptx + cards/deck.pdf (front, back, front, back ...)
   prompt: workflow/prompts/flashcard.txt
+  # Optional AI illustration on each card front (decorative). Needs a CUDA GPU and the
+  # image packages in environment.yml; check with `nih-reporter setup --images`.
+  image:
+    backend: none               # none | diffusers
+    model: stabilityai/stable-diffusion-xl-base-1.0
+    vae: madebyollin/sdxl-vae-fp16-fix   # the stock SDXL VAE gives black images in fp16
+    steps: 30
+    size: 1024
+    guidance: 6.5
+    style: "clean editorial scientific illustration, soft lighting, muted palette, high detail"
+    cache_dir: null            # Hugging Face model cache (null = $HF_HOME / ~/.cache/huggingface)
+    device: cuda
+    prompt: workflow/prompts/image_prompt.txt
 
 # Officer atlas: embeds each program officer's summary, links officers by similarity
 # (Spearman on mean-centred embeddings) and groups them into modules; writes an interactive

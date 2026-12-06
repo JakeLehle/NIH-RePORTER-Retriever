@@ -1,8 +1,8 @@
 # Everything the pipeline needs, in one conda env:
 #   conda env remove -n nih-reporter            # (clean rebuild)
-#   conda env create -f environment.yml
+#   conda env create -f environment.yml        # on a node without a GPU: CONDA_OVERRIDE_CUDA=12.9 conda env create ...
 #   conda activate nih-reporter
-#   nih-reporter setup                          # one-time: Chromium for flashcards, installed
+#   nih-reporter setup --images                 # one-time: Chromium for flashcards (+ the image model), installed
 #                                               # INSIDE this env (removed with it); checks it starts
 # Ollama (the local LLM server) is installed and run separately.
 name: nih-reporter
@@ -50,6 +50,19 @@ dependencies:
   - xorg-libxext
   - xorg-libxfixes
   - xorg-libxrandr
+  # card illustrations (optional at run time; cards.image.backend: diffusers).
+  # PyTorch must be a CUDA 12 build: conda-forge's CUDA 13 builds drop V100 (sm_70) support.
+  # Building the env on a machine without a GPU (e.g. a login node)? Prefix the create
+  # command with CONDA_OVERRIDE_CUDA=12.9 so the CUDA build is still chosen.
+  - pytorch >=2.4
+  - pytorch-gpu
+  - cuda-version >=12.6,<13
+  - diffusers >=0.30
+  - transformers >=4.44
+  - accelerate
+  - safetensors
+  - huggingface_hub
+  - pillow
   # tests
   - pytest
   - pip:
