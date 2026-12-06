@@ -9,24 +9,26 @@
 # not on PATH in batch jobs, the OLLAMA_CMD line below (e.g. "module load ollama; ollama").
 #SBATCH --job-name=nih-refresh
 #SBATCH --gres=gpu:1
+#SBATCH --ntasks=1
 #SBATCH --cpus-per-task=4
-#SBATCH --mem=48G
-#SBATCH --time=08:00:00
+#SBATCH --time=04:00:00
 #SBATCH --output=logs/refresh-%j.out
-##SBATCH --partition=gpu
-##SBATCH --account=YOUR_ACCOUNT
+#SBATCH --partition=gpu2v100          # UTSA Arc: V100 GPU partition
+#SBATCH --account=sdz852
 
 set -euo pipefail
 cd "${REPO_DIR:-${SLURM_SUBMIT_DIR:-$PWD}}"
 mkdir -p logs
 CONFIG="${CONFIG:-config/config_matchmaker.yaml}"
-CONDA_ENV="${CONDA_ENV:-nih-reporter}"
 OLLAMA_CMD="${OLLAMA_CMD:-ollama}"
 OLLAMA_URL="${OLLAMA_URL:-http://localhost:11434}"
+# Shared model store (same models the interactive sessions use)
+export OLLAMA_MODELS="${OLLAMA_MODELS:-/work/sdz852/ollama/models}"
 
-# conda env with everything the pipeline needs (environment.yml)
-source "$(conda info --base)/etc/profile.d/conda.sh"
-conda activate "$CONDA_ENV"
+# conda env with everything the pipeline needs (environment.yml).
+# `conda info --base /etc/profile.d` does not exist for sdz852, so put the
+# env's bin directories on PATH directly.
+export PATH=/work/sdz852/.conda/envs/nih-reporter/bin:/work/sdz852/.conda/envs/agentic-arc/bin:$PATH
 
 # Ollama on this node
 OLLAMA_PID=""

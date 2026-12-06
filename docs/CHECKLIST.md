@@ -134,9 +134,15 @@ server's A/B test found reasoning output ("thinking") was the main cost.
 - [x] Phase 3 in code (2026-12-05): caches (synthesis, card text, content-based atlas
       versions), `nih-reporter refresh` + "what changed" report, model-named modules,
       server profile, SLURM refresh script, docs/scheduling.md.
-- [ ] **On the server:** `nih-reporter refresh config/config_matchmaker.yaml` twice (the first
+- [x] **On the server:** `nih-reporter refresh config/config_matchmaker.yaml` twice (the first
       fills the new caches; the second should show ~0 model work); then try
       `sbatch workflow/slurm/refresh.sbatch` and set up scrontab/cron.
+- [x] Phase 3 validated on the server (2026-12-05, gpu2v100): refresh ×3 (2 in-session + 1
+      sbatch), 467 digests and 7 syntheses from cache by the 2nd/3rd runs, 0 new atlas
+      versions, module names rendered in network.html, report history in
+      results_mm/refresh_reports/, sbatch Ollama start/stop logic verified
+      (job started its own Ollama on gpu031 and killed it on exit), scheduled via
+      login-node cron (scrontab is disabled on this cluster).
 - [ ] Phase 4: AI illustrations (needs an image model choice).
 
 ### Later: speed and upkeep
