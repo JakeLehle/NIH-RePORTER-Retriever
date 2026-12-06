@@ -125,3 +125,20 @@ def test_refresh_command(tmp_path, monkeypatch):
     assert "R01NEW000001" in report and "status:** ok" in report
     assert len(list((out / "refresh_reports").glob("*.md"))) == 1
     assert len(list((out / "refresh_reports").glob("*.json"))) == 1
+
+
+def test_stale_lock_hint(tmp_path, monkeypatch):
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(f"output_dir: {tmp_path / 'out'}\n")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("nih_reporter.cli.subprocess.call", lambda cmd: 1)
+    r = CliRunner().invoke(main, ["run", str(cfg)])
+    assert r.exit_code == 1 and "--unlock" not in r.output          # failure without a lock: no hint
+    (tmp_path / ".snakemake" / "locks").mkdir(parents=True)
+    (tmp_path / ".snakemake" / "locks" / "0.input.lock").write_text("x")
+    r = CliRunner().invoke(main, ["run", str(cfg)])
+    assert r.exit_code == 1 and f"nih-reporter run {cfg} --unlock" in r.output
+    calls = []
+    monkeypatch.setattr("nih_reporter.cli.subprocess.call", lambda cmd: calls.append(cmd) or 0)
+    r = CliRunner().invoke(main, ["run", str(cfg), "--unlock"])
+    assert r.exit_code == 0 and calls[0][-1] == "--unlock"

@@ -78,6 +78,16 @@ def _snakemake_cmd(config_yaml: str, cores: int, dry_run: bool, refresh: bool, r
     return cmd + list(snakemake_args)
 
 
+def _lock_hint(config_yaml: str, code: int) -> None:
+    """After a failed run: explain a leftover Snakemake lock (from a run that was killed)."""
+    locks = Path(".snakemake") / "locks"
+    if code != 0 and locks.is_dir() and any(locks.iterdir()):
+        click.echo(click.style(
+            "\nSnakemake keeps a lock from a run that didn't finish (e.g. a killed job). If no other "
+            f"run on this folder is going, clear it with:\n  nih-reporter run {config_yaml} --unlock\n"
+            "then start the run again.", fg="yellow"), err=True)
+
+
 def _preflight(cfg: dict, dry_run: bool, retrieve_only: bool) -> None:
     wants_cards = ((cfg.get("cards") or {}).get("enabled") and (cfg.get("summarize") or {}).get("enabled")
                    and not retrieve_only and not dry_run)
@@ -102,10 +112,13 @@ def _preflight(cfg: dict, dry_run: bool, retrieve_only: bool) -> None:
 @click.argument("snakemake_args", nargs=-1, type=click.UNPROCESSED)
 def run(config_yaml, cores, dry_run, refresh, retrieve_only, snakemake_args):
     cfg = yaml.safe_load(Path(config_yaml).read_text()) or {}
-    _preflight(cfg, dry_run, retrieve_only)
+    if "--unlock" not in snakemake_args:
+        _preflight(cfg, dry_run, retrieve_only)
     cmd = _snakemake_cmd(config_yaml, cores, dry_run, refresh, retrieve_only, snakemake_args)
     click.echo(" ".join(cmd))
-    sys.exit(subprocess.call(cmd))
+    code = subprocess.call(cmd)
+    _lock_hint(config_yaml, code)
+    sys.exit(code)
 
 
 @main.command("refresh", context_settings={"ignore_unknown_options": True},
@@ -134,6 +147,7 @@ def refresh_cmd(config_yaml, cores, dry_run, snakemake_args):
     started = datetime.now(timezone.utc).isoformat(timespec="seconds")
     click.echo(" ".join(cmd))
     code = subprocess.call(cmd)
+    _lock_hint(config_yaml, code)
     after = snapshot(out_dir, atlas_path)
     report = diff(before, after, started_at=started)
     meta = {"config": config_yaml, "started_at": started,
