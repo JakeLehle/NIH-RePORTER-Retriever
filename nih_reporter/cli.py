@@ -612,7 +612,8 @@ def models_cmd(config_yaml, host, port):
 @main.command("studysection",
               help="Which study section will review your aims? Sends AIMS_FILE (.txt, .docx or .pdf) to "
                    "Matchmaker, looks up the study section that reviewed each similar funded grant, screens "
-                   "the aims for overlap with those grants (local LLM) and ranks the study sections. Writes "
+                   "the aims for overlap with those grants (local LLM), ranks the study sections, then reads "
+                   "the rosters of the top sections and pulls each member's grants and recent papers. Writes "
                    "to <output_dir>/study_section/ (or --out-dir). Alias: ss.")
 @click.argument("aims_file", type=click.Path(exists=True, dir_okay=False))
 @click.option("--config", "-c", "config_yaml", type=click.Path(dir_okay=False), default="config/config.yaml",
@@ -620,7 +621,8 @@ def models_cmd(config_yaml, host, port):
 @click.option("--out-dir", help="Default: <output_dir>/study_section from the config.")
 @click.option("--no-overlap", is_flag=True, help="Skip the overlap screen (no Ollama needed).")
 @click.option("--sections-only", is_flag=True,
-              help="Stop after the section ranking (the default until rosters are added in a later phase).")
+              help="Stop after the section ranking (no rosters, members or PubMed).")
+@click.option("--meetings", type=int, help="Recent meeting rosters to add temporary members from [default: 3].")
 @click.option("--activity-code", "activity_codes", multiple=True,
               help="Only count similar grants of this activity code, e.g. R01 for an R01 application. Repeatable.")
 @click.option("--n-sections", type=int, help="Standing sections to select [default: 3].")
@@ -631,8 +633,8 @@ def models_cmd(config_yaml, host, port):
               help="Stop when the overlap screen finds this level (none = warn only).")
 @click.option("--model", help="Override summarize.ollama.model for the overlap screen.")
 @click.option("--port", type=int, help="Override summarize.ollama.port.")
-def studysection_cmd(aims_file, config_yaml, out_dir, no_overlap, sections_only, activity_codes, n_sections,
-                     include_sep, pin, exclude, stop_on, model, port):
+def studysection_cmd(aims_file, config_yaml, out_dir, no_overlap, sections_only, meetings, activity_codes,
+                     n_sections, include_sep, pin, exclude, stop_on, model, port):
     from . import studysection
     from .documents import DocumentError, read_document
     from .llm import LLMError
@@ -657,6 +659,8 @@ def studysection_cmd(aims_file, config_yaml, out_dir, no_overlap, sections_only,
         override("sections", "exclude", list(exclude))
     if stop_on:
         override("overlap", "stop_on", None if stop_on == "none" else stop_on)
+    if meetings is not None:
+        override("roster", "meetings", meetings)
     cfg["study_section"] = ss
     if model or port:
         cfg.setdefault("summarize", {})
@@ -673,7 +677,8 @@ def studysection_cmd(aims_file, config_yaml, out_dir, no_overlap, sections_only,
     out = Path(out_dir) if out_dir else studysection.out_dir(cfg)
     click.echo(f"Read {len(' '.join(text.split())):,} characters from {aims_file}; writing to {out}")
     try:
-        res = studysection.run(text, cfg, out, overlap=want_overlap)
+        res = studysection.run(text, cfg, out, overlap=want_overlap,
+                               members=not sections_only and studysection.settings(cfg)["roster"].get("enabled", True))
     except OverlapStop as err:
         raise click.ClickException(str(err))
     except (MatchmakerError, LLMError) as err:
@@ -691,6 +696,17 @@ def studysection_cmd(aims_file, config_yaml, out_dir, no_overlap, sections_only,
         click.echo(f"  {s['rank']:>2}. {s['key']:<14} {s['share']:>5.0%}  {s['n_grants']:>3} grants  "
                    f"{s['name'][:50]}{mark}")
     click.echo(f"Review {out / 'sections' / 'section_ranking.md'}")
+    if res.get("rosters"):
+        r = res["rosters"]
+        for sk in r["skipped"]:
+            click.echo(f"Skipped {sk['key']}: {sk['reason']}")
+        st = res["members"]["status"]
+        secs = ", ".join("{} ({})".format(x["key"], x["n_members"]) for x in r["sections"])
+        click.echo(f"Rosters: {secs}; "
+                   f"{r['n_members']} people: {st.get('matched', 0) + st.get('override', 0)} matched to RePORTER, "
+                   f"{st.get('not_found', 0)} without NIH grants, {st.get('ambiguous', 0)} ambiguous")
+        click.echo(f"Review {out / 'rosters' / 'rosters.md'} and {out / 'members' / 'members.md'}"
+                   + (f" (fix ambiguous matches: {out / 'members' / 'unresolved.csv'})" if st.get("ambiguous") else ""))
 
 
 main.add_command(studysection_cmd, name="ss")

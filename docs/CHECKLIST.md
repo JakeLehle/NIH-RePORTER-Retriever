@@ -166,7 +166,21 @@ server's A/B test found reasoning output ("thinking") was the main cost.
       read `results_mm/study_section/overlap/overlap_report.md` (are the verdicts sensible
       with qwen3.8:27b?) and `sections/section_ranking.md` (do the top sections match where
       you'd expect your grant to go?). Try `--activity-code R01`.
-- [ ] Phase S2: rosters, member resolution, member grants + papers.
+- [x] Phase S2 in code (2026-12-18): rosters of the selected CSR standing sections
+      (standing + last 3 meetings' temporary members), reviewers matched to RePORTER PI
+      profiles (name + organisation, confidence, `members.overrides`), their grants as
+      `grants/rv_*.json` and last-5-years papers (RePORTER grant links + PubMed with an
+      affiliation check). Snakemake: `ss_rosters` checkpoint → `ss_member` per reviewer →
+      `ss_members`. CLI: `--meetings N`, `--sections-only`.
+- [ ] **On the server:** rebuild the env (adds beautifulsoup4 + lxml);
+      `nih-reporter doctor` on a compute node (grants.nih.gov, public.era.nih.gov and
+      eutils.ncbi.nlm.nih.gov must answer); optionally `export NCBI_API_KEY=...` (3x faster
+      PubMed); then `nih-reporter run config/config_matchmaker.yaml --target study_section`
+      (or `nih-reporter ss config/specific_aims.pdf -c config/config_matchmaker.yaml`).
+      Check `results_mm/study_section/rosters/rosters.md` against one section's roster
+      page, and `members/members.md` + `unresolved.csv`; add `members.overrides` for any
+      wrong or ambiguous match and re-run (only those reviewers are redone).
+- [ ] Phase S3: reviewer summaries, cards, reviewer network.
 
 ### Later: speed and upkeep
 - [ ] Decide if the summary time is worth it once quality is graded.

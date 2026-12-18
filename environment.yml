@@ -24,6 +24,9 @@ dependencies:
   - python-pptx
   # officer network (phase 2)
   - networkx >=3
+  # study-section mode: CSR section pages and eRA rosters
+  - beautifulsoup4 >=4.12
+  - lxml
   # flashcard rendering: Playwright for Python (conda-forge `playwright-python`; it
   # pulls in the `playwright` Node.js driver and nodejs) ...
   - playwright-python >=1.49

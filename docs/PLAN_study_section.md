@@ -160,12 +160,12 @@ get a `kind` parameter instead of being forked.
 - [x] P1.5 Tests (`tests/test_study_section.py`, 14): fake Matchmaker/API/CSR responses, ranking math, type-5 and supplement handling, gate, caches, CLI, doctor; invented names.
 
 ### Phase S2: rosters, member resolution, grants and papers (PR "Study-section mode: rosters + members")
-- [ ] P2.1 `rosters.py`: section page → roster CID → standing roster + last N meeting rosters; parse to JSON; cache with `cache_days`; source URLs and fetched date kept.
-- [ ] P2.2 `members.py`: resolution by last + first name, then institution similarity, then most recent activity; confidence score; `unresolved.csv` + `overrides`.
-- [ ] P2.3 Member grants via `pi_profile_ids` (last `fiscal_years`), written as `rv_` grant files in the existing format.
-- [ ] P2.4 `pubmed.py`: grant-linked PMIDs + author/affiliation search, efetch abstracts, dedupe, cap, rate limit, `ncbi.email`/API key.
-- [ ] P2.5 Snakemake checkpoints `ss_rosters` (per section) → `ss_member_*` (dynamic); CLI `--retrieve-only`.
-- [ ] P2.6 Tests: roster HTML fixtures (anonymized), name collisions, PubMed XML fixture, offline fallback.
+- [x] P2.1 `rosters.py`: section page → roster CID → standing roster + last N meeting rosters; parse to JSON; cache with `cache_days`; source URLs and fetched date kept.
+- [x] P2.2 `members.py`: resolution by last + first name, then institution similarity, then most recent activity; confidence score; `unresolved.csv` + `overrides`.
+- [x] P2.3 Member grants via `pi_profile_ids` (last `fiscal_years`), written as `rv_` grant files in the existing format.
+- [x] P2.4 `pubmed.py`: grant-linked PMIDs + author/affiliation search, efetch abstracts, dedupe, cap, rate limit, `ncbi.email`/API key.
+- [x] P2.5 Snakemake checkpoint `ss_rosters` (all selected sections, one job) → `ss_member` per reviewer (dynamic) → `ss_members`; CLI `--sections-only` (no rosters/PubMed) and `--meetings N`.
+- [x] P2.6 Tests: roster HTML fixtures (anonymized), name collisions, PubMed XML fixture, offline fallback.
 
 ### Phase S3: reviewer summaries, cards, reviewer atlas (PR "Study-section mode: reviewer cards + atlas")
 - [ ] P3.1 `kind="reviewer"` in summarize: grant digests (existing prompt) + paper digests (`reviewer_digest.txt`), synthesis (`reviewer_synthesis.txt`): expertise, methods/model systems, recent directions (from papers), what their funding covers, open questions and gaps in their own work.
@@ -203,8 +203,11 @@ listed; temporary members included; RePORTER links + PubMed; warn and continue; 
 reviewer atlas).
 
 New:
-- E-utilities (`eutils.ncbi.nlm.nih.gov`) is not reachable from this cloud environment; S2
-  needs it allowed here for live tests, and reachable from Arc (check with `nih-reporter doctor`).
+- ~~E-utilities not reachable from this cloud environment~~: allowed 2026-12-18. It still
+  needs to be reachable from Arc (check with `nih-reporter doctor`).
+- SEP rosters: special emphasis panels have meeting rosters but no standing roster and no
+  CSR section page, so S2 skips them (with a note). Worth adding only if `include_sep`
+  turns out to matter for your aims.
 
 ## 10. Progress log
 
@@ -216,3 +219,15 @@ New:
   ~80% ended FY2021–25 grants); "NSS" (no study section, R00 phase) counts as no section;
   many bracketed codes not in CSR's index are sections retired in CSR's 2020–22
   reorganisation (MGA, MGB, CDD…), labelled "not current CSR".
+- 2026-12-18: S1 merged (PR #11). Phase S2 built (P2.1–P2.6), 134 tests pass. Live run
+  (real RePORTER, CSR, eRA and PubMed; `--n-sections 1 --meetings 1`): GHD = 24 standing +
+  13 temporary from the 11/02/2026 meeting = 37 people; 37 matched to a RePORTER profile
+  (35 high, 2 medium), 130 grants, 968 papers; ~6 s per reviewer without an NCBI key.
+  Snakemake path: 42/42 jobs (37 `ss_member` jobs from the checkpoint). Findings:
+  a shared generic word ("UNIVERSITY") made different places look alike, so organisation
+  matching now ignores generic words when the distinctive ones disagree; quoted
+  `"Last, First"[FAU]` misses "First M" forms, so the unquoted form + `"Last FM"[au]` is
+  used; compound surnames ("DAVIS ARMSTRONG", filed in RePORTER as Davis, publishing as
+  Armstrong ND) and a middle name used as surname (Fonseca publishing as Carvalho CMB) are
+  retried as variants; common names (Li Wei: 11,072 hits) are narrowed with `[ad]` words.
+  SEP rosters are not implemented (no standing roster or CSR page).
