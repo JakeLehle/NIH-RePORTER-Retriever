@@ -1,6 +1,6 @@
 # Implementation plan: study-section mode (reviewer atlas + sweet-spot report)
 
-Status: **draft 2026-12-18, awaiting approval.** Recommendations are marked (R). Build in
+Status: **approved 2026-12-18** (all recommendations accepted; S1–S12 locked). Build in
 phases; one PR per phase; the user tests each on the server before the next is tuned.
 
 > **Resume protocol (read first after any context compression).**
@@ -64,7 +64,7 @@ pages to choose a study section and frame the aims. It never collects emails and
 drafts outreach to reviewers. The overlap screen is a self-check, not NIH's official
 duplicate check.
 
-## 2. Decisions to lock (R = recommendation)
+## 2. Locked decisions (approved 2026-12-18; R = was the recommendation)
 
 | # | Decision |
 |---|---|
@@ -152,12 +152,12 @@ get a `kind` parameter instead of being forked.
 ## 6. Phases and steps
 
 ### Phase S1: similar grants, overlap screen, section ranking (PR "Study-section mode: ranking + overlap")
-- [ ] P1.0 Server connectivity check script: `nih-reporter doctor --hosts` tries each host in §1 and reports. Run on an Arc compute node first.
-- [ ] P1.1 `similar.py`: Matchmaker top-N + API resolution in batches (≤ 500 project numbers per call, 1 req/s), latest competing review per core grant, `recent_fy` filter. Writes `similar_grants.json`.
-- [ ] P1.2 `overlap.py` + `overlap_check.txt`: cosine ranking, LLM verdicts, gate (`stop_on`), `overlap_report.md`.
-- [ ] P1.3 `sections.py`: rank-weighted scoring, kinds, pin/exclude, CSR index lookup (cached), `section_ranking.md` with the top similar grants behind each section.
-- [ ] P1.4 CLI `nih-reporter studysection AIMS --sections-only`; Snakemake rules `ss_similar → ss_overlap → ss_sections`.
-- [ ] P1.5 Tests: fake Matchmaker/API responses, ranking math, type-5 handling, gate behaviour; fixtures with invented names.
+- [x] P1.0 Connectivity check: `nih-reporter doctor [-c CONFIG]` tries each host in §1 (and Ollama models with a config). Run on an Arc compute node first.
+- [x] P1.1 `similar.py`: Matchmaker top-N + API resolution in batches of 100 core numbers (1 req/s), latest competing review per core grant, `recent_fy` window, optional `activity_codes` filter. Writes `similar_grants.json`.
+- [x] P1.2 `overlap.py` + `overlap_check.txt`: cosine ranking (whole aims + paragraph chunks), LLM verdicts, gate (`stop_on`), `overlap_report.md`; embeddings and verdicts cached.
+- [x] P1.3 `sections.py`: rank-weighted scoring, kinds, pin/exclude, CSR index lookup (cached), SEP groups, `section_ranking.md` with the top similar grants behind each section.
+- [x] P1.4 CLI `nih-reporter studysection AIMS` (alias `ss`; `--no-overlap`, `--activity-code`, `--pin`, `--exclude`, `--n-sections`, `--include-sep`, `--stop-on`); Snakemake rules `ss_similar → ss_overlap → ss_sections` in `workflow/rules/study_section.smk`; `nih-reporter run CONFIG --target study_section`.
+- [x] P1.5 Tests (`tests/test_study_section.py`, 14): fake Matchmaker/API/CSR responses, ranking math, type-5 and supplement handling, gate, caches, CLI, doctor; invented names.
 
 ### Phase S2: rosters, member resolution, grants and papers (PR "Study-section mode: rosters + members")
 - [ ] P2.1 `rosters.py`: section page → roster CID → standing roster + last N meeting rosters; parse to JSON; cache with `cache_days`; source URLs and fetched date kept.
@@ -196,14 +196,23 @@ get a `kind` parameter instead of being forked.
 - Reviewer names are common: resolution reports a confidence score, and low-confidence matches are excluded until overridden.
 - An LLM fit judgment is advice, not a prediction of scores. The report says so.
 
-## 9. Open questions (for the user)
+## 9. Open questions
 
-1. Top **3 standing** sections, SEPs listed only (S4)? Or more sections, or SEP meeting rosters too?
-2. Include **temporary members** from the last 3 meetings (S5)?
-3. Publications from RePORTER links **+ PubMed** (S6, needs E-utilities on Arc and an email for NCBI)?
-4. Overlap screen: **warn and continue** by default (S7), or stop on substantial overlap?
-5. Reviewer cards and network **separate** from the PO atlas (S8)?
+Answered 2026-12-18: all five went with the recommendation (top 3 standing sections, SEPs
+listed; temporary members included; RePORTER links + PubMed; warn and continue; separate
+reviewer atlas).
+
+New:
+- E-utilities (`eutils.ncbi.nlm.nih.gov`) is not reachable from this cloud environment; S2
+  needs it allowed here for live tests, and reachable from Arc (check with `nih-reporter doctor`).
 
 ## 10. Progress log
 
 - 2026-12-18: feasibility spike done (§1); plan drafted.
+- 2026-12-18: plan approved. Phase S1 built (P1.0–P1.5), 114 tests pass. Live run with a fake
+  LLM on config/specific_aims.txt: 500 similar grants, 437 in the FY2023–27 pool, 412 with a
+  section; top GHD 10%, GCAT 6%, MNG 4%; Snakemake path 4/4 jobs. Findings: Matchmaker with
+  "all projects" times out, so the active-projects search is used (it already returns
+  ~80% ended FY2021–25 grants); "NSS" (no study section, R00 phase) counts as no section;
+  many bracketed codes not in CSR's index are sections retired in CSR's 2020–22
+  reorganisation (MGA, MGB, CDD…), labelled "not current CSR".
