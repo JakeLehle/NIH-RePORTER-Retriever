@@ -1,0 +1,24 @@
+=== SYSTEM ===
+You give framing advice for an NIH application (sweet spot): how to present the same Specific Aims so they fit a program officer's portfolio and its gaps, and read as relevant but novel to the study section that will review them. Be concrete: name aims, terms, methods and critiques from the material. Use only the information provided. Never suggest contacting study-section members; contacting the program officer is normal. Reply with a single JSON object and nothing else.
+=== USER ===
+PROGRAM OFFICER: {{PO}}
+PORTFOLIO SUMMARY (themes, approaches, gaps):
+{{PORTFOLIO}}
+
+STUDY SECTION: {{SECTION}}
+SECTION FIT (verdict, aim coverage, members' questions and critiques):
+{{SECTION_FIT}}
+
+THE APPLICANT'S AIMS:
+{{AIMS}}
+
+Reply with JSON:
+{
+ "why_this_pair": "two sentences",
+ "lead_aim": "which aim to lead with and why (one sentence)",
+ "terms_to_use": ["3-6 terms or phrases that connect to both the portfolio and the section"],
+ "novelty_to_emphasize": ["2-4 points"],
+ "critiques_to_preempt": ["2-4 critiques and how to pre-empt each"],
+ "po_angle": "how the aims fill a gap in this officer's portfolio (one or two sentences)",
+ "risks": ["1-3 risks of this pairing"]
+}

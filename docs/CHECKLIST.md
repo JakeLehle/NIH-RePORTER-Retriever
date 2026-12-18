@@ -195,7 +195,21 @@ server's A/B test found reasoning output ("thinking") was the main cost.
       member's material"?), flip through `cards/deck.pdf`, and open `atlas/network.html`:
       are the reviewers linked to the star the ones you'd expect to read your aims?
       If the synthesis runs out of context, lower `study_section.reviewers.max_paper_chars`.
-- [ ] Phase S4: fit, novelty, sweet spot.
+- [x] Phase S4 in code (2026-12-18): aims split, fit per reviewer (core / adjacent /
+      peripheral / outside + embeddings), section fit with aim coverage and a recommended
+      section (`fit/section_fit.md`, draft text for the PHS Assignment Request Form), the
+      sweet-spot report (`sweet_spot.html`: PO × section matrix, fit-vs-novelty scatter,
+      framing advice for the top pairs), roster changes in the refresh report.
+      CLI: `ss --no-fit`, `nih-reporter sweetspot`. Snakemake: `ss_aims → ss_fit →
+      ss_section_fit → ss_sweetspot`.
+- [ ] **On the server:** no new packages. After the S3 run (or together with it):
+      `nih-reporter run config/config_matchmaker.yaml --target study_section` (adds about
+      one LLM call per reviewer + one per section + 3 for the sweet spot). Read
+      `results_mm/study_section/fit/section_fit.md`: do the classes match what you know of
+      a few reviewers? Is any aim uncovered? Then open `sweet_spot.html`: are the top pairs
+      plausible, and is the framing advice specific to your aims? The sweet spot needs the PO
+      summaries in the same output folder (a full `nih-reporter run` with Matchmaker), or run
+      `nih-reporter sweetspot -c config/config_matchmaker.yaml` afterwards.
 
 ### Later: speed and upkeep
 - [ ] Decide if the summary time is worth it once quality is graded.

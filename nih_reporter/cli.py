@@ -7,6 +7,7 @@
     nih-reporter search --po-file my_pos.tsv      # same, for a table of officers
     nih-reporter matchmaker specific_aims.docx    # find officers for your aims (.txt/.docx/.pdf)
     nih-reporter studysection specific_aims.pdf   # overlap screen + which study section (alias: ss)
+    nih-reporter sweetspot -c config.yaml         # program officer x study section + framing advice
     nih-reporter doctor                           # can this node reach every web service?
     nih-reporter models                           # Ollama models installed / used by the config
     nih-reporter cards results/summaries/         # flashcards (PNG/PDF) + deck.pptx
@@ -162,12 +163,16 @@ def refresh_cmd(config_yaml, cores, dry_run, snakemake_args):
     if dry_run:
         click.echo(" ".join(cmd))
         sys.exit(subprocess.call(cmd))
-    before = snapshot(out_dir, atlas_path)
+    ss_dir = None
+    if (cfg.get("study_section") or {}).get("enabled"):
+        from .studysection import out_dir as ss_out_dir
+        ss_dir = ss_out_dir(cfg)
+    before = snapshot(out_dir, atlas_path, ss_dir)
     started = datetime.now(timezone.utc).isoformat(timespec="seconds")
     click.echo(" ".join(cmd))
     code = subprocess.call(cmd)
     _lock_hint(config_yaml, code)
-    after = snapshot(out_dir, atlas_path)
+    after = snapshot(out_dir, atlas_path, ss_dir)
     report = diff(before, after, started_at=started)
     meta = {"config": config_yaml, "started_at": started,
             "finished_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -615,7 +620,8 @@ def models_cmd(config_yaml, host, port):
                    "the aims for overlap with those grants (local LLM), ranks the study sections, then reads "
                    "the rosters of the top sections and pulls each member's grants and recent papers, then "
                    "summarizes each reviewer (local LLM), makes reviewer flashcards and a reviewer network "
-                   "with your aims as a node. Writes to <output_dir>/study_section/ (or --out-dir). Alias: ss.")
+                   "with your aims as a node, and judges how your aims fit each reviewer and each section. "
+                   "Writes to <output_dir>/study_section/ (or --out-dir). Alias: ss.")
 @click.argument("aims_file", type=click.Path(exists=True, dir_okay=False))
 @click.option("--config", "-c", "config_yaml", type=click.Path(dir_okay=False), default="config/config.yaml",
               show_default=True, help="study_section settings, output_dir and the Ollama model (summarize.ollama).")
@@ -625,6 +631,7 @@ def models_cmd(config_yaml, host, port):
               help="Stop after the section ranking (no rosters, members or PubMed).")
 @click.option("--members-only", is_flag=True,
               help="Stop after members' grants and papers (no reviewer summaries, cards or network).")
+@click.option("--no-fit", is_flag=True, help="Skip the fit step (reviewer and section fit).")
 @click.option("--meetings", type=int, help="Recent meeting rosters to add temporary members from [default: 3].")
 @click.option("--activity-code", "activity_codes", multiple=True,
               help="Only count similar grants of this activity code, e.g. R01 for an R01 application. Repeatable.")
@@ -636,7 +643,7 @@ def models_cmd(config_yaml, host, port):
               help="Stop when the overlap screen finds this level (none = warn only).")
 @click.option("--model", help="Override summarize.ollama.model for the overlap screen.")
 @click.option("--port", type=int, help="Override summarize.ollama.port.")
-def studysection_cmd(aims_file, config_yaml, out_dir, no_overlap, sections_only, members_only, meetings,
+def studysection_cmd(aims_file, config_yaml, out_dir, no_overlap, sections_only, members_only, no_fit, meetings,
                      activity_codes, n_sections, include_sep, pin, exclude, stop_on, model, port):
     from . import studysection
     from .documents import DocumentError, read_document
@@ -688,7 +695,8 @@ def studysection_cmd(aims_file, config_yaml, out_dir, no_overlap, sections_only,
     click.echo(f"Read {len(' '.join(text.split())):,} characters from {aims_file}; writing to {out}")
     try:
         res = studysection.run(text, cfg, out, overlap=want_overlap, members=want_members,
-                               reviewers=want_reviewers)
+                               reviewers=want_reviewers,
+                               fit=want_reviewers and not no_fit and studysection.fit_enabled(cfg))
     except OverlapStop as err:
         raise click.ClickException(str(err))
     except (MatchmakerError, LLMError) as err:
@@ -726,10 +734,62 @@ def studysection_cmd(aims_file, config_yaml, out_dir, no_overlap, sections_only,
         if rv.get("atlas") and rv["atlas"].get("viewer"):
             click.echo(f"Reviewer network: {rv['atlas']['n_officers']} reviewers, {rv['atlas']['n_modules']} "
                        f"groups -> {rv['atlas']['viewer']}")
+        if res.get("fit"):
+            ft = res["fit"]
+            c = ft["classes"]
+            click.echo(f"Fit ({ft['aims']} aims, split by {ft['aims_method']}): {c['core']} core, {c['adjacent']} "
+                       f"adjacent, {c['peripheral']} peripheral, {c['outside']} outside reviewers")
+            for x in ft["sections"]:
+                click.echo(f"  {x['section']:<10} score {x['score']:.2f}  aims covered {x['coverage_share']:.0%}  "
+                           f"adjacent {x['sweet_share']:.0%}  novelty {x['novelty']:.2f}  {x['verdict'] or ''}")
+            click.echo(f"Recommended section: {ft['recommended']} - see {out / 'fit' / 'section_fit.md'}")
         click.echo("NIH policy: do not contact study-section members about an application.")
 
 
 main.add_command(studysection_cmd, name="ss")
+
+
+@main.command("sweetspot",
+              help="Cross a PO-mode run with a study-section run: officer fit x section fit x novelty as a "
+                   "matrix, a fit-vs-novelty scatter of the reviewers, and framing advice (local LLM) for the "
+                   "top pairs. Writes sweet_spot.md, .html and .json to the study-section folder (or --out).")
+@click.option("--config", "-c", "config_yaml", type=click.Path(dir_okay=False), default="config/config_matchmaker.yaml",
+              show_default=True, help="Ollama model, officer atlas path and study_section.sweet_spot settings.")
+@click.option("--po-run", help="PO-mode results folder (summaries/po_*.json, matchmaker/) [default: output_dir].")
+@click.option("--ss-run", help="Study-section folder with fit/ [default: <output_dir>/study_section].")
+@click.option("--out", "out_dir", help="Where to write [default: --ss-run].")
+@click.option("--top-pairs", type=int, help="Pairs that get framing advice [default: 3].")
+@click.option("--no-llm", is_flag=True, help="Matrix and scatter only, no framing advice.")
+@click.option("--model", help="Override summarize.ollama.model.")
+@click.option("--port", type=int, help="Override summarize.ollama.port.")
+def sweetspot_cmd(config_yaml, po_run, ss_run, out_dir, top_pairs, no_llm, model, port):
+    from . import studysection, sweetspot
+    from .llm import LLMError, OllamaClient
+
+    cfg = (yaml.safe_load(Path(config_yaml).read_text()) or {}) if Path(config_yaml).exists() else {}
+    ollama = {**((cfg.get("summarize") or {}).get("ollama") or {}),
+              **({"model": model} if model else {}), **({"port": port} if port else {})}
+    if not no_llm and not ollama.get("model"):
+        raise click.UsageError("Framing advice needs an Ollama model: give --model, a --config with "
+                               "summarize.ollama.model, or --no-llm.")
+    sw = dict(studysection.settings(cfg)["sweet_spot"])
+    if top_pairs is not None:
+        sw["top_pairs"] = top_pairs
+    atlas_cfg = cfg.get("atlas") or {}
+    atlas_path = (atlas_cfg.get("path") or "atlas") if atlas_cfg.get("enabled", True) else None
+    po = Path(po_run) if po_run else Path(cfg.get("output_dir") or "results")
+    ssd = Path(ss_run) if ss_run else studysection.out_dir(cfg)
+    try:
+        res = sweetspot.build(po, ssd, None if no_llm else OllamaClient.from_config(ollama), sw,
+                              atlas_path=atlas_path, atlas_cfg=atlas_cfg, out_dir=out_dir)
+    except (sweetspot.SweetSpotError, LLMError) as err:
+        raise click.ClickException(str(err))
+    out = Path(out_dir) if out_dir else ssd
+    click.echo(f"{len(res['officers'])} officers x {len(res['sections'])} sections")
+    for i, p in enumerate(res["pairs"][:5], 1):
+        click.echo(f"  {i}. {p['po_name']:<28} x {p['section']:<10} {p['score']:.2f}  "
+                   f"(PO fit {p['po_fit']:.2f}, section {p['section_score']:.2f})")
+    click.echo(f"Review {out / 'sweet_spot.html'} (and sweet_spot.md)")
 
 
 @main.command("doctor", help="Check that this machine can reach every web service the pipeline uses "

@@ -10,6 +10,9 @@
 #        -> ss_summary      (one per member: grants + papers -> reviewer summary)
 #        -> ss_card_content -> ss_card_render -> ss_card_deck   (reviewer flashcards)
 #        -> ss_atlas_add    -> ss_atlas_build                   (reviewer network + your aims)
+#   S4 (study_section.fit; needs Ollama):
+#        -> ss_aims -> ss_fit (one per member) -> ss_section_fit   (fit/section_fit.md)
+#        -> ss_sweetspot (with Matchmaker POs + summaries in the same run: sweet_spot.html)
 #
 # Run only this part:  nih-reporter run CONFIG --target study_section
 # (or: snakemake -s workflow/Snakefile --configfile CONFIG study_section)
@@ -33,6 +36,10 @@ SS_IMAGES = SS_CARDS and illustrate.enabled(SS_CARD_CFG.get("image"))
 SS_IMAGE_MANIFEST = SS_DIR / "cards" / "images" / "manifest.json"
 SS_DECK = SS_DIR / "cards" / "deck.pdf"
 SS_ATLAS_BUILD = SS_DIR / "atlas_added" / "build.json"
+SS_FIT = SS_REVIEWERS and ss_mod.fit_enabled(config)
+SS_SECTION_FIT = SS_DIR / "fit" / "section_fit.json"
+SS_SWEET = (SS_FIT and MATCHMAKER and SUMMARIZE and bool(SS["sweet_spot"].get("enabled", True)))
+SS_SWEET_HTML = SS_DIR / "sweet_spot.html"
 
 
 def ss_targets(wildcards=None):
@@ -45,6 +52,10 @@ def ss_targets(wildcards=None):
         t.append(SS_DECK)
     if SS_ATLAS:
         t.append(SS_ATLAS_BUILD)
+    if SS_FIT:
+        t.append(SS_SECTION_FIT)
+    if SS_SWEET:
+        t.append(SS_SWEET_HTML)
     return t
 
 
@@ -364,5 +375,112 @@ rule ss_atlas_build:
                       "description": "Your Specific Aims, embedded with the same model."} if text else None
             res = nratlas.build(SS_ATLAS_CFG["path"], SS_ATLAS_CFG, client, anchor=anchor)
             pipeline.write_json(res, output[0])
+        finally:
+            release(h)
+
+
+# ------------------------------------------------------------------ S4: fit + sweet spot (Ollama)
+
+rule ss_aims:
+    input:
+        text=SS_DIR / "similar" / "aims_extracted.txt",
+    output:
+        SS_DIR / "fit" / "aims.json",
+    params:
+        cfg=json.dumps({"fit": SS["fit"], "embed": SS_ATLAS_CFG.get("embed_model") if SS_ATLAS else None},
+                       sort_keys=True),
+    log:
+        OUT / "logs" / "study_section" / "fit" / "aims.log",
+    resources:
+        ollama=1,
+    run:
+        h = log_to(log[0])
+        try:
+            client = OllamaClient.from_config(SUMMARIZE_CFG.get("ollama") or {})
+            ss_mod.run_aims(Path(input.text).read_text(), SS_DIR, config, client)
+        finally:
+            release(h)
+
+
+def ss_fit_inputs(wildcards):
+    d = {"aims": SS_DIR / "fit" / "aims.json", "summary": SS_DIR / "summaries" / f"{wildcards.rvid}.json"}
+    if SS_ATLAS:
+        d["atlas"] = SS_ATLAS_BUILD
+    return d
+
+
+rule ss_fit:
+    input:
+        unpack(ss_fit_inputs),
+    output:
+        SS_DIR / "fit" / "members" / "{rvid}.json",
+    params:
+        cfg=lambda wc: summarize_content_cfg() + json.dumps(SS["fit"], sort_keys=True),
+    log:
+        OUT / "logs" / "study_section" / "fit" / "{rvid}.log",
+    resources:
+        ollama=1,
+    run:
+        h = log_to(log[0])
+        try:
+            client = OllamaClient.from_config(SUMMARIZE_CFG.get("ollama") or {})
+            ss_mod.run_member_fit(wildcards.rvid, SS_DIR, config, client)
+        finally:
+            release(h)
+
+
+rule ss_section_fit:
+    input:
+        fits=lambda wc: expand(SS_DIR / "fit" / "members" / "{rvid}.json", rvid=ss_member_keys()),
+        roster=SS_DIR / "rosters" / "members.json",
+        overlap=[SS_DIR / "overlap" / "overlap.json"] if SS_OVERLAP else [],
+    output:
+        SS_SECTION_FIT,
+        SS_DIR / "fit" / "section_fit.md",
+        SS_DIR / "fit" / "member_fit.csv",
+    params:
+        cfg=json.dumps(SS["fit"], sort_keys=True),
+    log:
+        OUT / "logs" / "study_section" / "fit" / "sections.log",
+    resources:
+        ollama=1,
+    run:
+        h = log_to(log[0])
+        try:
+            client = OllamaClient.from_config(SUMMARIZE_CFG.get("ollama") or {})
+            ss_mod.run_section_fit(SS_DIR, config, client)
+        finally:
+            release(h)
+
+
+def ss_sweet_inputs(wildcards):
+    d = {"fit": SS_SECTION_FIT, "officers": MM_DIR / "program_officers.tsv",
+         "summaries": [OUT / "summaries" / f"{p}.json" for p in atlas_portfolios()]}
+    if ATLAS and atlas_portfolios():
+        d["atlas"] = OUT / "atlas_added" / "build.json"
+    return d
+
+
+rule ss_sweetspot:
+    input:
+        unpack(ss_sweet_inputs),
+    output:
+        SS_SWEET_HTML,
+        SS_DIR / "sweet_spot.md",
+        SS_DIR / "sweet_spot.json",
+    params:
+        cfg=json.dumps(SS["sweet_spot"], sort_keys=True),
+    log:
+        OUT / "logs" / "study_section" / "sweet_spot.log",
+    resources:
+        ollama=1,
+        atlas=1,
+    run:
+        h = log_to(log[0])
+        try:
+            from nih_reporter import sweetspot as ss_sweet
+            client = OllamaClient.from_config(SUMMARIZE_CFG.get("ollama") or {})
+            ss_sweet.build(OUT, SS_DIR, client, SS["sweet_spot"], atlas_path=ATLAS_PATH if ATLAS else None,
+                           atlas_cfg=ATLAS_CFG)
         finally:
             release(h)

@@ -294,7 +294,9 @@ def test_settings_s3():
 
 # ------------------------------------------------------------------ CLI
 
-def test_cli_studysection_s3(tmp_path, ollama, monkeypatch):
+def cli_env(tmp_path, monkeypatch):
+    """Offline S1+S2 sources for a CLI run (fake Matchmaker, RePORTER, CSR/eRA pages, PubMed).
+    Returns the aims file."""
     from test_study_section_s2 import (FakeEUtils, FakeFetcher, FakeMemberAPI, SECTION_PAGE, _patch_clients,
                                        pubmed, ros, section_pages)
     _patch_clients(monkeypatch)
@@ -312,13 +314,19 @@ def test_cli_studysection_s3(tmp_path, ollama, monkeypatch):
     from test_study_section import AIMS
     aims = tmp_path / "aims.txt"
     aims.write_text(AIMS)
+    return aims
+
+
+def test_cli_studysection_s3(tmp_path, ollama, monkeypatch):
+    aims = cli_env(tmp_path, monkeypatch)
     cfg = tmp_path / "config.yaml"
     cfg.write_text(json.dumps({"output_dir": str(tmp_path / "res"),
                                "summarize": {"ollama": {"model": "fake-model", "port": ollama}},
                                "study_section": {"reviewers": {"cards": False}}}))
-    r = CliRunner().invoke(main, ["ss", str(aims), "-c", str(cfg), "--no-overlap", "--meetings", "1"])
+    r = CliRunner().invoke(main, ["ss", str(aims), "-c", str(cfg), "--no-overlap", "--meetings", "1", "--no-fit"])
     assert r.exit_code == 0, r.output
     out = tmp_path / "res" / "study_section"
+    assert not (out / "fit").exists()
     assert "Reviewer summaries: 5" in r.output and "Reviewer network: 5 reviewers" in r.output
     assert "do not contact" in r.output
     for f in ("summaries/rv_vance_otto.json", "summaries/rv_vance_otto.md", "atlas/network.html",
