@@ -30,7 +30,7 @@ DEFAULT_TEXT_FIELDS = "projecttitle,terms,abstracttext"
 # Criteria keys that define *what* a query searches for. Everything else in a
 # spec's criteria is a global filter (active only, fiscal years, ...), which is
 # reused when looking up the complete record history of each grant found.
-QUERY_KEYS = {"po_names", "foa", "advanced_text_search", "project_nums"}
+QUERY_KEYS = {"po_names", "foa", "advanced_text_search", "project_nums", "pi_profile_ids", "pi_names"}
 
 
 @dataclass

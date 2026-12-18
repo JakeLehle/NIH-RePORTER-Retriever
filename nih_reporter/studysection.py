@@ -1,12 +1,17 @@
 """Study-section mode: which study section will review these aims?
 
-Phase S1 (this module): similar funded grants -> overlap screen -> ranked study
-sections. Used by ``nih-reporter studysection`` and by the Snakemake rules in
+S1: similar funded grants -> overlap screen -> ranked study sections.
+S2: rosters of the selected sections -> members matched to RePORTER profiles -> their
+    grants and recent papers.
+Used by ``nih-reporter studysection`` and by the Snakemake rules in
 ``workflow/rules/study_section.smk``. Outputs go to ``<output_dir>/study_section/``:
 
   similar/similar_grants.json, aims_extracted.txt, matchmaker_projects.json
   overlap/overlap.json, overlap_report.md        (needs Ollama)
   sections/sections.json, section_ranking.csv, section_ranking.md, csr_index.json
+  rosters/<SECTION>.json, members.json, rosters.md
+  members/<rv_key>/member.json, pubs.json; members/members.md, members.tsv, unresolved.csv
+  grants/<rv_key>.json                           (standard grant files, as for officers)
 """
 
 from __future__ import annotations
@@ -33,6 +38,9 @@ DEFAULTS: dict[str, Any] = {
                 "prompt": "workflow/prompts/overlap_check.txt"},
     "sections": {"n_sections": 3, "include_sep": False, "pin": [], "exclude": [],
                  "old_review_weight": 0.5, "csr_index_url": sec.CSR_INDEX_URL, "cache_days": 30},
+    "roster": {"meetings": 3, "cache_days": 30},
+    "members": {"fiscal_years": 5, "resolve_fiscal_years": 10, "pub_years": 5, "max_pubs": 40,
+                "overrides": {}, "cache_days": 30},
 }
 
 
@@ -49,6 +57,9 @@ def settings(cfg: dict[str, Any] | None) -> dict[str, Any]:
     s = _merge(DEFAULTS, cfg.get("study_section"))
     s["aims"] = s.get("aims") or (cfg.get("matchmaker") or {}).get("aims_file")
     s["embed_model"] = s.get("embed_model") or (cfg.get("atlas") or {}).get("embed_model") or "nomic-embed-text"
+    s["members"]["overrides"] = s["members"].get("overrides") or {}
+    s["ncbi"] = dict(cfg.get("ncbi") or {})
+    s["api"] = dict(cfg.get("api") or {})
     return s
 
 
@@ -94,10 +105,44 @@ def run_sections(similar: dict[str, Any], ss: dict[str, Any], out: Path,
     return ranking
 
 
-def run(text: str, cfg: dict[str, Any], out: Path | None = None, overlap: bool = True,
-        client=None, api_client=None, llm=None, session=None) -> dict[str, Any]:
-    """Run phase S1 end to end. Raises OverlapStop when the overlap gate says STOP
-    (after writing the overlap report)."""
+def run_rosters(ranking: dict[str, Any], ss: dict[str, Any], out: Path, session=None) -> dict[str, Any]:
+    from .rosters import fetch_rosters
+
+    r = ss["roster"]
+    return fetch_rosters(ranking, out / "rosters", meetings=int(r["meetings"]), cache_days=float(r["cache_days"]),
+                         session=session)
+
+
+def run_member(member: dict[str, Any], ss: dict[str, Any], out: Path, api_client=None, eutils=None,
+               force: bool = False) -> dict[str, Any]:
+    from .members import process_member
+
+    return process_member(member, ss, out, api_client=api_client, eutils=eutils, api_cfg=ss.get("api"),
+                          force=force)
+
+
+def run_members(roster: dict[str, Any], ss: dict[str, Any], out: Path, api_client=None, eutils=None,
+                force: bool = False) -> dict[str, Any]:
+    from .members import write_members_report
+
+    records = [run_member(m, ss, out, api_client, eutils, force) for m in roster["members"]]
+    return write_members_report(records, out / "members")
+
+
+def members_report(roster_json: str | Path, out: Path) -> dict[str, Any]:
+    """members.md / .tsv / unresolved.csv from the member.json files (Snakemake's last S2 step)."""
+    from .members import write_members_report
+
+    roster = load_json(roster_json)
+    records = [{**load_json(out / "members" / m["key"] / "member.json"), "sections": m.get("sections", [])}
+               for m in roster["members"]]
+    return write_members_report(records, out / "members")
+
+
+def run(text: str, cfg: dict[str, Any], out: Path | None = None, overlap: bool = True, members: bool = True,
+        client=None, api_client=None, llm=None, session=None, eutils=None) -> dict[str, Any]:
+    """Run phases S1 (and, with ``members``, S2) end to end. Raises OverlapStop when the
+    overlap gate says STOP (after writing the overlap report)."""
     ss = settings(cfg)
     out = Path(out) if out else out_dir(cfg)
     similar = run_similar(text, ss, out, client, api_client)
@@ -109,11 +154,17 @@ def run(text: str, cfg: dict[str, Any], out: Path | None = None, overlap: bool =
         ov_res = run_overlap(similar, text, ss, out, llm)
         ov.check_gate(out / "overlap" / "overlap.json")
     ranking = run_sections(similar, ss, out, ov_res, session)
-    return {"out_dir": str(out), "similar": similar["stats"], "overlap": ov_res and {
+    result = {"out_dir": str(out), "similar": similar["stats"], "overlap": ov_res and {
         "status": ov_res["status"], "counts": ov_res["counts"]},
         "selected": ranking["selected"], "top": [
             {k: s[k] for k in ("rank", "key", "name", "kind", "score", "share", "n_grants")}
             for s in ranking["sections"][:10]]}
+    if members and ranking["selected"]:
+        roster = run_rosters(ranking, ss, out, session)
+        result["rosters"] = {"sections": roster["sections"], "skipped": roster["skipped"],
+                             "n_members": len(roster["members"])}
+        result["members"] = run_members(roster, ss, out, api_client, eutils)
+    return result
 
 
 def load_json(path: str | Path) -> dict[str, Any]:

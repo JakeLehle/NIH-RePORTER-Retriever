@@ -312,7 +312,7 @@ def test_cli_studysection(tmp_path, ollama, monkeypatch):
     cfg = tmp_path / "config.yaml"
     cfg.write_text(json.dumps({"output_dir": str(tmp_path / "res"),
                                "summarize": {"ollama": {"model": "fake-model", "port": ollama}}}))
-    r = CliRunner().invoke(main, ["studysection", str(aims), "-c", str(cfg)])
+    r = CliRunner().invoke(main, ["studysection", str(aims), "-c", str(cfg), "--sections-only"])
     assert r.exit_code == 0, r.output
     assert "Overlap screen: WARN" in r.output and "GHD" in r.output and "<- selected" in r.output
     out = tmp_path / "res" / "study_section"
@@ -322,13 +322,14 @@ def test_cli_studysection(tmp_path, ollama, monkeypatch):
     assert "**WARN**" in (out / "sections" / "section_ranking.md").read_text()
     # stop on substantial overlap: report written, no ranking, non-zero exit
     r = CliRunner().invoke(main, ["ss", str(aims), "-c", str(cfg), "--out-dir", str(tmp_path / "stop"),
-                                  "--stop-on", "substantial"])
+                                  "--stop-on", "substantial", "--sections-only"])
     assert r.exit_code != 0 and "R01HG000001" in r.output
     assert (tmp_path / "stop" / "overlap" / "overlap_report.md").exists()
     assert not (tmp_path / "stop" / "sections" / "section_ranking.md").exists()
     # no overlap screen, no Ollama needed; R01 only; pin
     r = CliRunner().invoke(main, ["ss", str(aims), "--config", str(tmp_path / "missing.yaml"), "--no-overlap",
-                                  "--out-dir", str(tmp_path / "r01"), "--activity-code", "R01", "--pin", "ZHG1-HGR-P"])
+                                  "--out-dir", str(tmp_path / "r01"), "--activity-code", "R01", "--pin", "ZHG1-HGR-P",
+                                  "--sections-only"])
     assert r.exit_code == 0, r.output
     ranking = json.loads((tmp_path / "r01" / "sections" / "sections.json").read_text())
     assert ranking["window"]["activity_codes"] == ["R01"] and "ZHG1-HGR-P" not in ranking["selected"]

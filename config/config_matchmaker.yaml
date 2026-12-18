@@ -52,12 +52,25 @@ study_section:
     cosine_flag: 0.85         # ...plus any grant at or above this cosine similarity
     stop_on: null             # null = warn only; partial | substantial = stop the run there
   sections:
-    n_sections: 3             # standing study sections to select (for rosters, later phases)
+    n_sections: 3             # standing study sections to select (their rosters are pulled)
     include_sep: false        # allow special emphasis panels to be selected
     pin: []                   # always select these codes, e.g. [GHD]
     exclude: []               # never select these codes
     old_review_weight: 0.5    # weight of reviews before the recent_fy window
     cache_days: 30            # re-read CSR's index of standing sections after this many days
+  roster:                     # rosters of the selected CSR standing sections (public eRA pages)
+    enabled: true             # false = stop after the section ranking
+    meetings: 3               # recent meeting rosters merged with the standing roster (temporary members)
+    cache_days: 30            # re-read section pages and rosters after this many days
+  members:                    # each reviewer -> RePORTER PI profile, grants and recent papers
+    fiscal_years: 5           # the reviewer's grants funded in the last N fiscal years
+    resolve_fiscal_years: 10  # window searched when matching the name to a PI profile
+    pub_years: 5              # PubMed papers from the last N years
+    max_pubs: 40              # papers kept per reviewer (grant-linked first, then newest)
+    cache_days: 30            # re-use a reviewer's grants/papers younger than this
+    # Fix a wrong or ambiguous match by name ("LAST, FIRST"): a profile id, or null to skip.
+    # e.g. {"SMITH, JANE": 12345678, "DOE, JOHN": null}
+    overrides: {}
 
 # Filters applied to EVERY search.
 filters:
@@ -75,6 +88,13 @@ api:
   grant_lookup_batch_size: 100
   max_retries: 5
   timeout_seconds: 120
+
+# PubMed (NCBI E-utilities) for reviewers' papers in study-section mode.
+# Without a key NCBI allows 3 requests/s; with one, 10. Put the key in the environment
+# variable named below (never in this file). email is optional and sent to NCBI if set.
+ncbi:
+  email: null
+  api_key_env: NCBI_API_KEY
 
 # Phase 2: summarise each grant file with a local LLM served by Ollama.
 # Unchanged from config/config.yaml - llama3.1:8b (~4.9 GB), same budgets.
