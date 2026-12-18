@@ -180,7 +180,22 @@ server's A/B test found reasoning output ("thinking") was the main cost.
       Check `results_mm/study_section/rosters/rosters.md` against one section's roster
       page, and `members/members.md` + `unresolved.csv`; add `members.overrides` for any
       wrong or ambiguous match and re-run (only those reviewers are redone).
-- [ ] Phase S3: reviewer summaries, cards, reviewer network.
+- [x] Phase S3 in code (2026-12-18): reviewer summaries (grant digests + papers → one
+      synthesis per reviewer), teal reviewer flashcards + `study_section/cards/deck.pptx`,
+      reviewer network `study_section/atlas/network.html` with your aims as a star node
+      (colour by module or by section). Snakemake: `ss_summary → ss_card_content →
+      ss_card_render → ss_card_deck`, `ss_atlas_add → ss_atlas_build`. CLI: `--members-only`.
+      Live run (fake LLM, 37 GHD reviewers): 37 summaries, 37 cards, 37-node network.
+- [ ] **On the server:** no new packages. On a gpu2v100 node with Ollama up:
+      `nih-reporter run config/config_matchmaker.yaml --target study_section` (the reviewer
+      steps run because `summarize.enabled` is true; ~37 reviewers × (1–11 grant digests +
+      1 synthesis + 1 card) LLM calls per section, digests shared with officer runs are
+      cached). Read three `summaries/rv_*.md` against the reviewers' real papers (are the
+      expertise, gaps and "likely to ask" specific and correct? any "cited IDs not in this
+      member's material"?), flip through `cards/deck.pdf`, and open `atlas/network.html`:
+      are the reviewers linked to the star the ones you'd expect to read your aims?
+      If the synthesis runs out of context, lower `study_section.reviewers.max_paper_chars`.
+- [ ] Phase S4: fit, novelty, sweet spot.
 
 ### Later: speed and upkeep
 - [ ] Decide if the summary time is worth it once quality is graded.

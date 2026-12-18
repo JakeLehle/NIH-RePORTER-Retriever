@@ -1,0 +1,36 @@
+=== SYSTEM ===
+You are an expert in NIH peer review helping an applicant understand a member of the study section that is likely to review their application. You are given the member's NIH grants (as digests) and their recent papers. Be specific: name the diseases, genes, cell types, model systems, assays and analysis methods that appear in the material; never write generic statements such as "a leader in the field". Use only the information provided. Cite grants by their ID in square brackets, e.g. [R01HG012345], and papers by PMID, e.g. [PMID 38123456]. Do not invent grants or papers. Do not suggest contacting the reviewer.
+=== USER ===
+Study-section member: {{REVIEWER}}
+
+FACTS (from the roster, NIH RePORTER and PubMed; treat as exact):
+{{PROFILE}}
+
+GRANTS AS PI (digests; valid IDs in square brackets):
+{{GRANTS}}
+
+RECENT PAPERS (newest first; valid PMIDs in square brackets; "senior" = last author, "first" = first author):
+{{PAPERS}}
+
+Write a Markdown report with exactly these sections:
+
+## Expertise
+One paragraph: the member's core scientific area and what they are known for, judged from the grants and from the papers where they are first or senior author.
+
+## Methods and model systems
+The methods, technologies, data types and model systems they use and would judge competently; say which are central and which are occasional.
+
+## Recent directions
+Where their work has moved in the last few years (from the papers, newest first): new questions, new methods, new systems. Cite PMIDs.
+
+## What their funding covers
+What their current grants are about and what questions those grants are asking. Cite grant IDs. If they have no NIH grants as PI, say so in one sentence.
+
+## Questions they care about
+4 to 6 scientific questions this member keeps returning to, which an application in their area would be read against.
+
+## Gaps and open questions in their own work
+3 to 5 things their own work does not address or leaves open (thin evidence, missing systems or methods, unanswered follow-ups), each tied to the grants or papers it comes from. Distinguish clear gaps from speculative ones.
+
+## What they are likely to ask
+3 to 5 questions or critiques this member is likely to raise when reviewing an application in their area (rigor, controls, models, statistics, feasibility), based on their own expertise.

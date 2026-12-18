@@ -501,7 +501,7 @@ def test_cli_studysection_s2(tmp_path, monkeypatch):
     aims.write_text(AIMS)
     cfg = tmp_path / "config.yaml"
     cfg.write_text(json.dumps({"output_dir": str(tmp_path / "res")}))
-    r = CliRunner().invoke(main, ["ss", str(aims), "-c", str(cfg), "--no-overlap", "--meetings", "1"])
+    r = CliRunner().invoke(main, ["ss", str(aims), "-c", str(cfg), "--no-overlap", "--meetings", "1", "--members-only"])
     assert r.exit_code == 0, r.output
     assert "Rosters: GHD (5), GCAT (5); 5 people:" in r.output and "members.md" in r.output
     out = tmp_path / "res" / "study_section"

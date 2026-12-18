@@ -71,11 +71,12 @@ __CARD_CSS__
 </head>
 <body>
 <header>
-  <h1>Program officer network</h1>
+  <h1 id="title">__TITLE__</h1>
   <span class="meta" id="meta"></span>
-  <input type="search" id="search" list="names" placeholder="Find an officer…">
+  <input type="search" id="search" list="names" placeholder="Find…">
   <datalist id="names"></datalist>
   <label>Module <select id="modsel"><option value="">All</option></select></label>
+  <label id="colorwrap" style="display:none">Colour <select id="colorsel"><option value="module">by module</option><option value="group">by study section</option></select></label>
   <label>Min similarity <input type="range" id="thr" step="0.01"><span id="thrv"></span></label>
   <div class="tabs"><button data-tab="net-tab" class="on">Network</button><button data-tab="heat-tab">Heatmap</button><button data-tab="mod-tab">Modules</button></div>
 </header>
@@ -83,7 +84,7 @@ __CARD_CSS__
   <section class="tab on" id="net-tab" style="position:relative">
     <div id="net"></div>
     <div id="legend"></div>
-    <aside id="panel"><div class="empty">Click an officer to see their flashcard,<br>neighbours and module.</div></aside>
+    <aside id="panel"><div class="empty" id="emptymsg">Click a node to see the flashcard,<br>neighbours and module.</div></aside>
   </section>
   <section class="tab" id="heat-tab"><div id="heat"></div></section>
   <section class="tab" id="mod-tab"><div id="mods"></div></section>
@@ -91,6 +92,16 @@ __CARD_CSS__
 <div id="modal"><div class="box" id="modalbox"></div></div>
 <script>
 var DATA = __DATA_JSON__;
+var L = DATA.labels || {title:"Program officer network", noun:"officer", nouns:"officers", find:"Find an officer…"};
+document.getElementById("search").placeholder = L.find;
+document.getElementById("emptymsg").innerHTML = "Click a" + (/^[aeiou]/.test(L.noun) ? "n " : " ") + esc(L.noun) +
+  " to see their flashcard,<br>neighbours and module." + (DATA.anchor ? "<br>The star is " + esc(DATA.anchor.label) + "." : "");
+var GROUPS = DATA.groups || [];
+var GPALETTE = ["#0f766e","#b45309","#4338ca","#be123c","#15803d","#0369a1","#7e22ce","#a16207"];
+function groupColor(g){ var i = GROUPS.indexOf(g); return i < 0 ? "#94a3b8" : GPALETTE[i % GPALETTE.length]; }
+var colorMode = "module";
+function nodeColor(n){ return colorMode === "group" ? groupColor(n.group) : modColor(n.module); }
+var ANCHOR = "__anchor__";
 var PALETTE = ["#2563eb","#0d9488","#db2777","#ea580c","#7c3aed","#65a30d","#0891b2","#b45309",
                "#dc2626","#4f46e5","#059669","#c026d3","#475569","#ca8a04"];
 function modColor(m){ return PALETTE[(m-1) % PALETTE.length]; }
@@ -101,7 +112,7 @@ var modById = {}; DATA.modules.forEach(function(m){ modById[m.id]=m; });
 function modName(id){ return (modById[id] && modById[id].name) || ("Module " + id); }
 var simKey = DATA.similarity === "cosine" ? "cosine" : "rho";
 
-document.getElementById("meta").textContent = DATA.nodes.length + " officers · " + DATA.edges.length +
+document.getElementById("meta").textContent = DATA.nodes.length + " " + L.nouns + " · " + DATA.edges.length +
   " links · " + DATA.modules.length + " modules · " + (DATA.similarity === "cosine" ? "cosine" : "Spearman") +
   " on " + DATA.params.embed_model + " · built " + DATA.built_at.slice(0,10);
 
@@ -120,7 +131,7 @@ var nodes = new vis.DataSet(DATA.nodes.map(function(n){
   return {id:n.id, label:n.name, value:Math.max(1,n.n_grants||1), module:n.module,
           x:(startPos[n.id]||{}).x, y:(startPos[n.id]||{}).y,
           color:{background:modColor(n.module), border:"#ffffff", highlight:{background:modColor(n.module), border:"#0f172a"}},
-          title: n.name + " (" + (n.institute||"") + ")\n" + (n.n_grants||0) + " grants · " + modName(n.module)};
+          title: n.name + " (" + (n.institute||"") + ")\n" + (n.role_line ? n.role_line + "\n" : "") + (n.n_grants||0) + " grants · " + modName(n.module)};
 }));
 var ws = DATA.edges.map(function(e){ return e[simKey]; });
 var wmin = ws.length ? Math.min.apply(null, ws) : 0, wmax = ws.length ? Math.max.apply(null, ws) : 1;
@@ -129,6 +140,16 @@ var edges = new vis.DataSet(DATA.edges.map(function(e, i){
   return {id:i, from:e.a, to:e.b, w:w, width:1 + 7*t, color:{color:"rgba(71,85,105,"+(0.25+0.55*t)+")"},
           title:"Spearman ρ " + e.rho.toFixed(2) + " · cosine " + e.cosine.toFixed(2)};
 }));
+if(DATA.anchor){
+  var al = DATA.anchor.links;
+  var ax = 0, ay = 0; al.forEach(function(l){ var p = startPos[l.key] || {x:0, y:0}; ax += p.x; ay += p.y; });
+  nodes.add({id:ANCHOR, label:DATA.anchor.label, shape:"star", size:34, x:al.length ? ax/al.length : 0, y:al.length ? ay/al.length : 0,
+             color:{background:"#f59e0b", border:"#78350f", highlight:{background:"#fbbf24", border:"#0f172a"}},
+             font:{size:22, face:"NRInter, Inter, Arial", color:"#78350f", strokeWidth:5, strokeColor:"#ffffff"},
+             title: DATA.anchor.label + ": linked to the " + al.length + " most similar " + L.nouns});
+  al.forEach(function(l, i){ edges.add({id:"a" + i, from:ANCHOR, to:l.key, anchor:true, w:Infinity, width:2.5, dashes:[8,6],
+    color:{color:"rgba(180,83,9,.75)"}, title:DATA.anchor.label + " ↔ " + byId[l.key].name + ": ρ " + l.rho.toFixed(2) + " · cosine " + l.cosine.toFixed(2)}); });
+}
 var network = new vis.Network(document.getElementById("net"), {nodes:nodes, edges:edges}, {
   nodes:{shape:"dot", scaling:{min:12, max:44, label:{enabled:true, min:13, max:20}},
          font:{face:"NRInter, Inter, Arial", color:"#0f172a", strokeWidth:4, strokeColor:"#ffffff"}},
@@ -159,6 +180,7 @@ function renderCard(target, n, side, scale){
   if(window.nrFit){ (document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve()).then(function(){ nrFit(target); }); }
 }
 function showPanel(id){
+  if(id === ANCHOR && DATA.anchor) return showAnchor();
   var n = byId[id]; if(!n) return false;
   var p = document.getElementById("panel");
   var nb = neighbours(id);
@@ -166,19 +188,18 @@ function showPanel(id){
   p.innerHTML =
     '<h2>' + esc(n.name) + '</h2>' +
     '<div class="sub">' + esc(n.institute || "") + (n.email ? ' · <a href="mailto:' + esc(n.email) + '">' + esc(n.email) + '</a>' : '') +
+    (n.role_line ? '<br>' + esc(n.role_line) : '') +
     ' &nbsp;<span class="chip" style="background:' + modColor(n.module) + '" title="' + esc((modById[n.module]||{}).description||"") + '">' + esc(modName(n.module)) + '</span></div>' +
     '<div class="seg"><button data-side="front">Front</button><button data-side="back">Back</button></div>' +
     '<div class="cardwrap" id="cardwrap" title="Click to enlarge"></div>' +
-    '<div class="facts"><div><b>' + (n.n_grants||0) + '</b><span>active grants</span></div>' +
-    '<div><b>' + money(n.total_award) + '</b><span>latest fiscal year</span></div>' +
-    '<div><b>' + esc((n.retrieved_at||"").slice(0,10)) + '</b><span>data retrieved</span></div></div>' +
-    '<h3>Most similar officers</h3>' +
+    '<div class="facts">' + (n.facts || []).map(function(f){ return '<div><b>' + esc(f.v) + '</b><span>' + esc(f.label) + '</span></div>'; }).join("") + '</div>' +
+    '<h3>Most similar ' + esc(L.nouns) + '</h3>' +
     nb.map(function(x){ var v = x[simKey==="rho"?"rho":"cos"];
       return '<div class="nb" data-id="' + esc(x.id) + '"><span class="v">ρ ' + x.rho.toFixed(2) + ' · cos ' + x.cos.toFixed(2) +
-             '</span><span class="bar" style="width:' + Math.max(2, 90*Math.abs(v)/top) + 'px;background:' + modColor(byId[x.id].module) + '"></span>' +
+             '</span><span class="bar" style="width:' + Math.max(2, 90*Math.abs(v)/top) + 'px;background:' + nodeColor(byId[x.id]) + '"></span>' +
              '<span class="nm">' + esc(byId[x.id].name) + '</span></div>'; }).join("") +
     (n.summary_md ? '<h3>Full summary</h3><a href="' + esc(n.summary_md) + '" target="_blank">' + esc(n.summary_md) + '</a>' : '') +
-    '<div class="note">Card text is written by a local model from the portfolio summary; facts come from NIH RePORTER.</div>';
+    '<div class="note">Card text is written by a local model from the summary; facts come from NIH RePORTER' + (DATA.kind === "reviewer" ? ', the roster and PubMed' : '') + '.</div>';
   p.querySelectorAll(".seg button").forEach(function(b){
     b.classList.toggle("on", b.dataset.side === currentSide);
     b.onclick = function(){ currentSide = b.dataset.side; showPanel(id); };
@@ -201,6 +222,20 @@ function select(id){
 }
 window.nrSelect = select;
 network.on("selectNode", function(ev){ showPanel(ev.nodes[0]); });
+function showAnchor(){
+  var p = document.getElementById("panel"), a = DATA.anchor, key = simKey === "rho" ? "rho" : "cosine";
+  var vals = DATA.order.map(function(k, i){ return {id:k, rho:a.rho[i], cos:a.cosine[i]}; });
+  vals.sort(function(x, y){ return (key === "rho" ? y.rho - x.rho : y.cos - x.cos); });
+  var top = vals.length ? Math.max.apply(null, vals.slice(0, 12).map(function(x){ return Math.abs(key === "rho" ? x.rho : x.cos); })) || 1 : 1;
+  p.innerHTML = '<h2>★ ' + esc(a.label) + '</h2><div class="sub">' + esc(a.description || "") + '</div>' +
+    '<h3>Most similar ' + esc(L.nouns) + '</h3>' + vals.slice(0, 12).map(function(x){ var v = key === "rho" ? x.rho : x.cos, n = byId[x.id];
+      return '<div class="nb" data-id="' + esc(x.id) + '"><span class="v">ρ ' + x.rho.toFixed(2) + ' · cos ' + x.cos.toFixed(2) +
+        '</span><span class="bar" style="width:' + Math.max(2, 90*Math.abs(v)/top) + 'px;background:' + nodeColor(n) + '"></span>' +
+        '<span class="nm">' + esc(n.name) + (n.groups && n.groups.length ? ' <span style="color:#64748b">(' + esc(n.groups.join(", ")) + ')</span>' : '') + '</span></div>'; }).join("") +
+    '<div class="note">Similarity of the embedded aims text to each ' + esc(L.noun) + '\'s grants, papers and summary (same model and centring as the network). A starting point for reading, not a prediction of assignment.</div>';
+  p.querySelectorAll(".nb").forEach(function(el){ el.onclick = function(){ select(el.dataset.id); }; });
+  return true;
+}
 
 function openModal(n){
   var m = document.getElementById("modal"), box = document.getElementById("modalbox");
@@ -217,11 +252,15 @@ thr.min = Math.floor(wmin*100)/100; thr.max = Math.ceil(wmax*100)/100; thr.value
 function applyFilters(){
   var t = parseFloat(thr.value), mod = document.getElementById("modsel").value;
   document.getElementById("thrv").textContent = t.toFixed(2);
-  nodes.update(DATA.nodes.map(function(n){ return {id:n.id, hidden: mod !== "" && String(n.module) !== mod}; }));
+  nodes.update(DATA.nodes.map(function(n){ var c = nodeColor(n);
+    return {id:n.id, hidden: mod !== "" && String(n.module) !== mod,
+            color:{background:c, border:"#ffffff", highlight:{background:c, border:"#0f172a"}}}; }));
   edges.update(edges.get().map(function(e){
+    if(e.anchor){ return {id:e.id, hidden: mod !== "" && String(byId[e.to].module) !== mod}; }
     var hideMod = mod !== "" && (String(byId[e.from].module) !== mod || String(byId[e.to].module) !== mod);
     return {id:e.id, hidden: e.w < t - 1e-9 || hideMod};
   }));
+  drawLegend();
 }
 thr.oninput = applyFilters;
 var modsel = document.getElementById("modsel");
@@ -234,11 +273,26 @@ document.getElementById("search").onchange = function(){
   var q = this.value.toLowerCase(), hit = DATA.nodes.filter(function(n){ return n.name.toLowerCase().indexOf(q) >= 0; })[0];
   if(hit) select(hit.id);
 };
-document.getElementById("legend").innerHTML = DATA.modules.map(function(m){
-  return '<div data-m="' + m.id + '"><i style="background:' + modColor(m.id) + '"></i>' + esc(m.name) + ' · ' + m.members.length + '</div>';
-}).join("");
-document.querySelectorAll("#legend div").forEach(function(d){ d.onclick = function(){
-  modsel.value = modsel.value === d.dataset.m ? "" : d.dataset.m; applyFilters(); }; });
+function drawLegend(){
+  var lg = document.getElementById("legend");
+  if(colorMode === "group"){
+    lg.innerHTML = GROUPS.map(function(g){ var n = DATA.nodes.filter(function(x){ return x.group === g; }).length;
+      return '<div><i style="background:' + groupColor(g) + '"></i>' + esc(g) + ' · ' + n + '</div>'; }).join("") +
+      '<div class="note" style="margin:4px 0 0">Colour = first study section listed</div>';
+    return;
+  }
+  lg.innerHTML = DATA.modules.map(function(m){
+    return '<div data-m="' + m.id + '"><i style="background:' + modColor(m.id) + '"></i>' + esc(m.name) + ' · ' + m.members.length + '</div>';
+  }).join("");
+  lg.querySelectorAll("div").forEach(function(d){ d.onclick = function(){
+    modsel.value = modsel.value === d.dataset.m ? "" : d.dataset.m; applyFilters(); }; });
+}
+if(GROUPS.length){
+  document.getElementById("colorwrap").style.display = "";
+  var cs = document.getElementById("colorsel");
+  if(DATA.kind === "reviewer" && GROUPS.length > 1){ colorMode = "group"; cs.value = "group"; }
+  cs.onchange = function(){ colorMode = cs.value; applyFilters(); };
+}
 applyFilters();
 
 function switchTab(id){
@@ -257,8 +311,8 @@ document.querySelectorAll(".tabs button").forEach(function(b){ b.onclick = funct
   var lim = vals.length ? Math.max(0.05, Math.max.apply(null, vals.map(Math.abs))) : 1;
   function col(v){ var t = Math.max(-1, Math.min(1, v/lim));
     return t >= 0 ? "rgba(220,38,38," + t.toFixed(3) + ")" : "rgba(37,99,235," + (-t).toFixed(3) + ")"; }
-  var h = '<p class="note">Spearman ρ between officers (red = more similar, blue = less; scaled to ±' + lim.toFixed(2) +
-          '). Rows and columns are grouped by module. Hover a cell for values; click a name to open the officer.</p><table><thead><tr><th></th>';
+  var h = '<p class="note">Spearman ρ between ' + esc(L.nouns) + ' (red = more similar, blue = less; scaled to ±' + lim.toFixed(2) +
+          '). Rows and columns are grouped by module. Hover a cell for values; click a name to open the ' + esc(L.noun) + '.</p><table><thead><tr><th></th>';
   idx.forEach(function(j){ var n = byId[order[j]]; h += '<th><span class="sw" style="background:' + modColor(n.module) + '"></span>' + esc(n.name) + '</th>'; });
   h += '</tr></thead><tbody>';
   idx.forEach(function(i){ var a = byId[order[i]];
@@ -274,7 +328,7 @@ document.querySelectorAll(".tabs button").forEach(function(b){ b.onclick = funct
 // ---- modules list
 document.getElementById("mods").innerHTML = DATA.modules.map(function(m){
   return '<div class="mod"><h4><span class="chip" style="background:' + modColor(m.id) + '">' + esc(m.name) + '</span> &nbsp;' +
-    m.members.length + ' officer' + (m.members.length === 1 ? '' : 's') + '</h4>' +
+    m.members.length + ' ' + (m.members.length === 1 ? L.noun : L.nouns) + '</h4>' +
     (m.description ? '<p class="note" style="margin:0 0 6px">' + esc(m.description) + '</p>' : '') +
     m.members.map(function(k){ return '<span class="o" data-id="' + esc(k) + '">' + esc(byId[k].name) + '</span>'; }).join("") + '</div>';
 }).join("") + '<p class="note">' + esc(DATA.note || "") + '</p>';

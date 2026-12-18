@@ -3,6 +3,8 @@
 S1: similar funded grants -> overlap screen -> ranked study sections.
 S2: rosters of the selected sections -> members matched to RePORTER profiles -> their
     grants and recent papers.
+S3: reviewer summaries (local LLM) -> reviewer flashcards + deck -> reviewer network with
+    your aims as a node.
 Used by ``nih-reporter studysection`` and by the Snakemake rules in
 ``workflow/rules/study_section.smk``. Outputs go to ``<output_dir>/study_section/``:
 
@@ -12,6 +14,9 @@ Used by ``nih-reporter studysection`` and by the Snakemake rules in
   rosters/<SECTION>.json, members.json, rosters.md
   members/<rv_key>/member.json, pubs.json; members/members.md, members.tsv, unresolved.csv
   grants/<rv_key>.json                           (standard grant files, as for officers)
+  summaries/<rv_key>.json, .md                   (needs Ollama)
+  cards/<rv_key>.json, _front.png, _back.png, .pdf; cards/deck.pptx, deck.pdf
+  atlas/network.html, atlas/build/*.tsv          (reviewer network; atlas.path to share one)
 """
 
 from __future__ import annotations
@@ -41,6 +46,10 @@ DEFAULTS: dict[str, Any] = {
     "roster": {"meetings": 3, "cache_days": 30},
     "members": {"fiscal_years": 5, "resolve_fiscal_years": 10, "pub_years": 5, "max_pubs": 40,
                 "overrides": {}, "cache_days": 30},
+    "reviewers": {"enabled": None, "cards": True, "atlas": True, "max_paper_chars": 18000,
+                  "prompt": "workflow/prompts/reviewer_synthesis.txt",
+                  "card_prompt": "workflow/prompts/reviewer_flashcard.txt"},
+    "atlas": {"path": None, "anchor": True, "anchor_top_k": 5},
 }
 
 
@@ -66,6 +75,99 @@ def settings(cfg: dict[str, Any] | None) -> dict[str, Any]:
 def out_dir(cfg: dict[str, Any] | None) -> Path:
     cfg = cfg or {}
     return Path(cfg.get("output_dir", "results")) / settings(cfg)["output_subdir"]
+
+
+def atlas_settings(cfg: dict[str, Any] | None, out: Path | None = None) -> dict[str, Any]:
+    """Reviewer-network settings: the top-level ``atlas`` block (embedding model, similarity,
+    top_k, ...) overridden by ``study_section.atlas``. The store defaults to
+    <study_section>/atlas, so reviewers never mix with the officer atlas."""
+    cfg = cfg or {}
+    ss = settings(cfg)
+    base = {k: v for k, v in (cfg.get("atlas") or {}).items() if k not in ("enabled", "path")}
+    a = {**base, **{k: v for k, v in ss["atlas"].items() if v is not None}}
+    a["embed_model"] = a.get("embed_model") or ss["embed_model"]
+    a["path"] = str(ss["atlas"].get("path") or (Path(out) if out else out_dir(cfg)) / "atlas")
+    return a
+
+
+def reviewers_enabled(cfg: dict[str, Any] | None) -> bool:
+    """S3 (reviewer summaries, cards, network) needs the local LLM. study_section.reviewers.enabled
+    wins; left unset it follows summarize.enabled."""
+    cfg = cfg or {}
+    v = settings(cfg)["reviewers"].get("enabled")
+    if v is None:
+        v = (cfg.get("summarize") or {}).get("enabled", True)
+    return bool(v)
+
+
+def card_settings(cfg: dict[str, Any] | None) -> dict[str, Any]:
+    cfg = cfg or {}
+    ss, cards_cfg = settings(cfg), cfg.get("cards") or {}
+    return {"ollama": (cfg.get("summarize") or {}).get("ollama") or {},
+            "reviewer_prompt": ss["reviewers"].get("card_prompt"), "image": cards_cfg.get("image"),
+            "size": cards_cfg.get("size")}
+
+
+def run_reviewer_summary(key: str, ss: dict[str, Any], out: Path, cfg: dict[str, Any], client=None) -> dict[str, Any]:
+    from .reviewers import summarize_reviewer
+
+    r = ss["reviewers"]
+    m = out / "members" / key
+    return summarize_reviewer(m / "member.json", out / "grants" / f"{key}.json", m / "pubs.json",
+                              out / "summaries" / f"{key}.json", out / "summaries" / f"{key}.md",
+                              cfg.get("summarize") or {}, cache_dir=out / "summaries" / "cache", client=client,
+                              prompt_path=resolve_prompt(r.get("prompt")),
+                              max_paper_chars=int(r.get("max_paper_chars", 18000)))
+
+
+def run_reviewer_card(key: str, out: Path, cfg: dict[str, Any], client=None) -> dict[str, Any]:
+    from .cards import build_card
+    from .pipeline import write_json
+
+    card = build_card(out / "summaries" / f"{key}.json", card_settings(cfg), client=client,
+                      cache_dir=out / "cards" / "cache")
+    write_json(card, out / "cards" / f"{key}.json")
+    return card
+
+
+def run_reviewer_atlas(keys: list[str], out: Path, cfg: dict[str, Any], client=None,
+                       aims_text: str | None = None, with_cards: bool = True) -> dict[str, Any]:
+    from .atlas import Atlas, build
+
+    a = atlas_settings(cfg, out)
+    with Atlas(a["path"]) as store:
+        for k in keys:
+            card = out / "cards" / f"{k}.json"
+            store.add_summary(out / "summaries" / f"{k}.json", a, client, grant_path=out / "grants" / f"{k}.json",
+                              card_path=card if with_cards and card.exists() else None,
+                              image_manifest=out / "cards" / "images" / "manifest.json",
+                              pubs_path=out / "members" / k / "pubs.json")
+    anchor = {"label": "Your aims", "text": aims_text,
+              "description": "Your Specific Aims, embedded with the same model."} if a.get("anchor") and aims_text else None
+    return build(a["path"], a, client, anchor=anchor)
+
+
+def run_reviewers(roster: dict[str, Any], ss: dict[str, Any], out: Path, cfg: dict[str, Any], client=None,
+                  aims_text: str | None = None) -> dict[str, Any]:
+    """S3 for every member: summaries, then cards + deck, then the reviewer network."""
+    from .cards import make_cards
+    from .llm import OllamaClient
+
+    client = client or OllamaClient.from_config((cfg.get("summarize") or {}).get("ollama") or {})
+    keys = [m["key"] for m in roster["members"]]
+    for k in keys:
+        run_reviewer_summary(k, ss, out, cfg, client)
+    res: dict[str, Any] = {"summaries": len(keys)}
+    r = ss["reviewers"]
+    if r.get("cards", True) and keys:
+        c = make_cards([out / "summaries" / f"{k}.json" for k in keys], out / "cards", card_settings(cfg),
+                       client=client)
+        res["cards"] = {"cards": c["cards"], "slides": c.get("slides"),
+                        "clamped": sum(1 for f in c["files"] if f.get("clamped"))}
+    if r.get("atlas", True) and keys:
+        b = run_reviewer_atlas(keys, out, cfg, client, aims_text, with_cards=r.get("cards", True))
+        res["atlas"] = {k: b.get(k) for k in ("n_officers", "n_edges", "n_modules", "viewer", "anchor")}
+    return res
 
 
 def resolve_prompt(path: str | None) -> Path:
@@ -140,9 +242,9 @@ def members_report(roster_json: str | Path, out: Path) -> dict[str, Any]:
 
 
 def run(text: str, cfg: dict[str, Any], out: Path | None = None, overlap: bool = True, members: bool = True,
-        client=None, api_client=None, llm=None, session=None, eutils=None) -> dict[str, Any]:
-    """Run phases S1 (and, with ``members``, S2) end to end. Raises OverlapStop when the
-    overlap gate says STOP (after writing the overlap report)."""
+        client=None, api_client=None, llm=None, session=None, eutils=None, reviewers: bool = False) -> dict[str, Any]:
+    """Run phases S1 (with ``members``, S2; with ``reviewers`` too, S3) end to end. Raises
+    OverlapStop when the overlap gate says STOP (after writing the overlap report)."""
     ss = settings(cfg)
     out = Path(out) if out else out_dir(cfg)
     similar = run_similar(text, ss, out, client, api_client)
@@ -164,6 +266,11 @@ def run(text: str, cfg: dict[str, Any], out: Path | None = None, overlap: bool =
         result["rosters"] = {"sections": roster["sections"], "skipped": roster["skipped"],
                              "n_members": len(roster["members"])}
         result["members"] = run_members(roster, ss, out, api_client, eutils)
+        if reviewers and roster["members"]:
+            if llm is None:
+                from .llm import OllamaClient
+                llm = OllamaClient.from_config((cfg.get("summarize") or {}).get("ollama") or {})
+            result["reviewers"] = run_reviewers(roster, ss, out, cfg, llm, aims_text=text)
     return result
 
 

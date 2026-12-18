@@ -1,4 +1,6 @@
-"""Study flashcards for program officer (and other) portfolios.
+"""Study flashcards for program officer (and other) portfolios, and for study-section
+reviewers (``kind == "reviewer"``: front with roster role, grants and recent papers; back with
+expertise, methods, recent directions, gaps and what they are likely to ask).
 
 Each card has two sides, rendered from one HTML template at a fixed size
 (default 1920x1080 px = a 16:9 PowerPoint slide):
@@ -36,7 +38,10 @@ log = logging.getLogger(__name__)
 SCHEMA_VERSION = 1
 DEFAULT_PROMPT = REPO_ROOT / "workflow" / "prompts" / "flashcard.txt"
 DEFAULT_SIZE = (1920, 1080)
-KINDS = {"po": "program_officer", "opp": "opportunity", "txt": "text", "group": "group"}
+KINDS = {"po": "program_officer", "opp": "opportunity", "txt": "text", "group": "group", "rv": "reviewer"}
+REVIEWER_PROMPT = REPO_ROOT / "workflow" / "prompts" / "reviewer_flashcard.txt"
+REVIEWER_LIMITS = {"core_questions": (3, 5), "models_approaches": (5, 8), "themes": (3, 5),
+                   "recent_directions": (2, 4), "gaps": (2, 4), "will_ask": (3, 5)}
 LIMITS = {"core_questions": (3, 5), "models_approaches": (5, 8), "themes": (3, 5),
           "example_grants": (2, 3), "quiz": (3, 5)}
 MAX_SYNTHESIS_CHARS = 12000
@@ -189,14 +194,95 @@ def validate_content(raw: dict[str, Any], known_ids: set[str]) -> tuple[dict[str
     return content, unknown
 
 
+def reviewer_facts(summary: dict[str, Any]) -> tuple[dict, dict]:
+    """(person, facts) for a reviewer card, from the reviewer summary - never from the LLM."""
+    r, ov = summary["reviewer"], summary["overview"]
+    papers = summary.get("papers") or []
+    senior = [p for p in papers if p.get("role") in ("first", "last")]
+    recent = (senior + [p for p in papers if p not in senior])[:4]
+    recent.sort(key=lambda p: (p.get("date") or "", p.get("pmid") or ""), reverse=True)
+    person = {"name": r.get("name"), "institute": r.get("institution"), "email": None,
+              "role_line": r.get("role_line"), "sections": [x["section"] for x in r.get("sections") or []]}
+    facts = {
+        "n_grants": ov.get("n_grants", 0), "total_award_latest_fy": ov.get("total_award_latest_fy"),
+        "activity_codes": ov.get("activity_codes") or {}, "n_papers": ov.get("n_papers", len(papers)),
+        "n_first_or_senior": ov.get("n_first_or_senior", len(senior)),
+        "papers_by_year": ov.get("papers_by_year") or {},
+        "recent_papers": [{k: p.get(k) for k in ("pmid", "title", "journal", "year", "role")} for p in recent],
+        "match": r.get("match") or {}, "profile_id": r.get("profile_id"),
+        "retrieved_at": summary["portfolio"].get("retrieved_at"),
+    }
+    return person, facts
+
+
+def validate_reviewer_content(raw: dict[str, Any]) -> dict[str, Any]:
+    content: dict[str, Any] = {"focus": _words(" ".join(str(raw.get("focus") or "").split()), 45)}
+    for key, (lo, hi) in REVIEWER_LIMITS.items():
+        content[key] = _str_list(raw.get(key))[:hi]
+        if len(content[key]) < lo:
+            log.warning("Reviewer card: only %d %s (expected at least %d)", len(content[key]), key, lo)
+    return content
+
+
+def build_reviewer_card(summary_path: str | Path, cfg: dict[str, Any], client: OllamaClient | None = None,
+                        cache_dir: str | Path | None = None) -> dict[str, Any]:
+    """Card JSON for one reviewer summary (reviewers.summarize_reviewer).
+    cfg: {"ollama": {...}, "reviewer_prompt": path}."""
+    import hashlib
+
+    summary_path = Path(summary_path)
+    summary = read_json(summary_path)
+    pid = summary["portfolio"].get("portfolio_id") or summary_path.stem
+    person, facts = reviewer_facts(summary)
+    client = client or OllamaClient.from_config(cfg.get("ollama") or {})
+    if summary.get("grant_digests") or summary.get("papers"):
+        prompt_path = Path(cfg.get("reviewer_prompt") or REVIEWER_PROMPT)
+        if not prompt_path.is_absolute() and not prompt_path.exists() and (REPO_ROOT / prompt_path).exists():
+            prompt_path = REPO_ROOT / prompt_path
+        facts_text = "\n".join([
+            f"- Member: {person['name']} ({person.get('institute') or 'n/a'})",
+            f"- Study sections: {person.get('role_line') or 'n/a'}",
+            f"- NIH grants as PI: {facts['n_grants']}; papers: {facts['n_papers']} "
+            f"({facts['n_first_or_senior']} first or senior author)"])
+        system, user = Prompt(prompt_path).render(reviewer=person["name"], facts=facts_text,
+                                                  synthesis=_synthesis_text(summary))
+        key = hashlib.sha256(json.dumps([client.content_key(), system, user]).encode()).hexdigest()
+        cfile = Path(cache_dir) / f"{pid}.json" if cache_dir else None
+        cached = read_json(cfile) if cfile and cfile.exists() else None
+        if cached and cached.get("cache_key") == key:
+            raw = cached["reply"]
+        else:
+            log.info("Card for %s with model %s", pid, client.model)
+            try:
+                raw = client.chat_json(system, user)
+            except (LLMError, ValueError) as err:
+                raise CardError(f"Could not get card content for {pid}: {err}") from err
+            if cfile:
+                write_json({"cache_key": key, "model": client.model, "reply": raw}, cfile)
+        content = validate_reviewer_content(raw)
+    else:
+        content = {"focus": "No NIH grants or recent papers were found for this member.",
+                   **{k: [] for k in REVIEWER_LIMITS}}
+    return {
+        "schema_version": SCHEMA_VERSION, "portfolio_id": pid, "kind": "reviewer", "officer": person,
+        "facts": facts, "content": content,
+        "cited_ids_not_in_portfolio": summary.get("cited_ids_not_in_portfolio") or [],
+        "source": {"summary_file": str(summary_path), "summary_sha256": _sha256(summary_path),
+                   "summary_md": str(summary_path.with_suffix(".md")), "model": client.model,
+                   "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds")},
+    }
+
+
 def build_card(summary_path: str | Path, cfg: dict[str, Any], client: OllamaClient | None = None,
                emails: dict[str, str] | None = None, cache_dir: str | Path | None = None) -> dict[str, Any]:
-    """Make the card JSON for one portfolio summary.
+    """Make the card JSON for one portfolio summary (or reviewer summary).
 
     cfg: {"ollama": {...}, "prompt": path} - the summarize.ollama settings are used.
     """
     summary_path = Path(summary_path)
     summary = read_json(summary_path)
+    if summary.get("kind") == "reviewer":
+        return build_reviewer_card(summary_path, cfg, client, cache_dir)
     s = summary["portfolio"]
     pid = s.get("portfolio_id") or summary_path.stem
     officer, facts = card_facts(summary, emails)
@@ -286,7 +372,8 @@ def svg_bar(counts: dict[str, int], width: int = 700, height: int = 260, top: in
     return "".join(parts)
 
 
-def svg_timeline(years: dict[str, int], soon_year: int, width: int = 700, height: int = 230) -> str:
+def svg_timeline(years: dict[str, int], soon_year: int, width: int = 700, height: int = 230,
+                 base_color: str = "#94a3b8") -> str:
     """Column chart of grants by project end year; years up to soon_year are highlighted."""
     items = sorted((int(y), n) for y, n in years.items())
     if not items:
@@ -301,7 +388,7 @@ def svg_timeline(years: dict[str, int], soon_year: int, width: int = 700, height
     for i, (y, c) in enumerate(items):
         x = gap + i * (col_w + gap)
         h = max(4, (base - 34) * c / vmax)
-        color = "#ea580c" if y <= soon_year else "#94a3b8"
+        color = "#ea580c" if y <= soon_year else base_color
         parts.append(f'<rect x="{x}" y="{base - h}" width="{col_w}" height="{h}" rx="6" fill="{color}"/>')
         parts.append(f'<text x="{x + col_w / 2}" y="{base - h - 8}" text-anchor="middle" class="val">{c}</text>')
         parts.append(f'<text x="{x + col_w / 2}" y="{base + 28}" text-anchor="middle" class="lbl">{y}</text>')
@@ -419,6 +506,17 @@ CARD_CSS = """
 .nrcard .cue.slim{margin:22px 72px 50px;padding:20px 40px;font-size:46px}
 .nrcard .cue.slim small{font-size:24px;margin-top:6px}
 .nrcard .clamped{box-shadow:inset 0 -14px 10px -10px rgba(180,83,9,.6)}
+.nrcard.reviewer .band{background:linear-gradient(90deg,#134e4a,#0f766e)}
+.nrcard.reviewer h3{color:#0f766e}
+.nrcard.reviewer .cue{border-color:#5eead4;color:#134e4a;background:#f0fdfa}
+.nrcard .paper{line-height:1.25;margin:0 0 .55em}
+.nrcard .paper .yr{font-weight:700;color:#134e4a;margin-right:.35em}
+.nrcard .paper .role{font-size:.8em;color:#64748b;margin-left:.35em}
+.nrcard .lower.three .col{flex:1}
+.nrcard .codes{font-size:26px;margin:.2em 0 0;color:#0f172a}
+.nrcard h3.gap{margin-top:26px}
+.nrcard ul.plain{margin:0;padding-left:1.1em;line-height:1.28}
+.nrcard ul.plain li{margin-bottom:.4em}
 """
 
 
@@ -454,7 +552,103 @@ def _front_with_image(card: dict[str, Any]) -> str:
 """
 
 
+def _papers_html(f: dict[str, Any]) -> str:
+    role = {"first": "first author", "last": "senior author", "middle": ""}
+    return "".join(f'<p class="paper"><span class="yr">{_esc(p.get("year"))}</span>{_esc(p.get("title"))} '
+                   f'<i>{_esc(p.get("journal"))}</i><span class="role">{_esc(role.get(p.get("role"), ""))}</span></p>'
+                   for p in f.get("recent_papers") or []) or "<p>No papers found in the last years.</p>"
+
+
+def _codes_text(codes: dict[str, int], top: int = 6) -> str:
+    items = sorted(codes.items(), key=lambda kv: (-kv[1], kv[0]))
+    txt = " · ".join(f"{_esc(k)} ({v})" for k, v in items[:top])
+    if len(items) > top:
+        txt += f" · +{len(items) - top} more"
+    return txt or "No NIH grants as PI in this period"
+
+
+def _front_reviewer(card: dict[str, Any]) -> str:
+    o, f, ill = card["officer"], card["facts"], card.get("illustration") or {}
+    match = f.get("match") or {}
+    conf = "" if match.get("confidence") in (None, "high") else f" · RePORTER match: {match.get('confidence')} confidence"
+    stats = f"""<div class="stats">
+   <div class="stat"><b>{f.get('n_grants', 0)}</b><span>NIH grants as PI</span></div>
+   <div class="stat"><b>{f.get('n_papers', 0)}</b><span>papers, last years</span></div>
+   <div class="stat"><b>{f.get('n_first_or_senior', 0)}</b><span>as first or senior author</span></div>
+  </div>"""
+    years = f.get("papers_by_year") or {}
+    head = f"""
+<div class="band"><p class="kind">study-section reviewer</p>
+<div class="name fit" data-max="76" data-min="44" data-field="name">{_esc(o.get('name'))}</div>
+<p class="sub">{_esc(' · '.join(x for x in [o.get('institute'), o.get('role_line')] if x))}{_esc(conf)}</p></div>"""
+    cue = ('<div class="cue{slim}">What will this reviewer look for?<small>Expertise · methods · recent directions '
+           '· what they will ask</small></div>')
+    foot = (f'<div class="foot"><span>Roster, NIH RePORTER and PubMed, retrieved {_esc((f.get("retrieved_at") or "")[:10])}'
+            f'</span><span>NIH RePORTER Retriever</span></div>')
+    if ill.get("data_uri"):
+        model = (ill.get("model") or "").split("/")[-1]
+        return head + f"""
+<div class="body withimg">
+ <div class="col">{stats}
+  <h3>Papers by year</h3>{svg_timeline(years, 0, width=840, height=150, base_color='#0d9488')}
+  <h3>Recent papers</h3><div class="fit" data-max="20" data-min="14" data-field="papers">{_papers_html(f)}</div>
+ </div>
+ <div class="col illus"><img src="{ill['data_uri']}" alt="illustration">
+  <span class="illus-cap">AI illustration{(' · ' + _esc(model)) if model else ''}</span></div>
+</div>""" + cue.format(slim=" slim") + foot
+    return head + f"""
+<div class="body">
+ <div class="col">{stats}
+  <h3>Papers by year</h3>{svg_timeline(years, 0, width=820, height=200, base_color='#0d9488')}
+  <h3 class="gap">Grant types</h3><p class="codes">{_codes_text(f.get('activity_codes') or {})}</p>
+ </div>
+ <div class="col"><h3>Recent first / senior-author papers</h3>
+  <div class="fit" data-max="26" data-min="16" data-field="papers">{_papers_html(f)}</div></div>
+</div>""" + cue.format(slim="") + foot
+
+
+def _back_reviewer(card: dict[str, Any]) -> str:
+    o, c = card["officer"], card["content"]
+
+    def ol(key):
+        return "<ol>" + "".join(f"<li>{_esc(x)}</li>" for x in c.get(key) or []) + "</ol>"
+
+    def ul(key):
+        return '<ul class="plain">' + "".join(f"<li>{_esc(x)}</li>" for x in c.get(key) or []) + "</ul>"
+    models = "".join(f'<span class="chip">{_esc(m)}</span>' for m in c.get("models_approaches") or [])
+    themes = "".join(f'<span class="chip theme">{_esc(t)}</span>' for t in c.get("themes") or [])
+    src = card.get("source") or {}
+    warn = ""
+    if card.get("cited_ids_not_in_portfolio"):
+        warn = (f'<span class="warn">⚠ summary cited IDs not in this member\'s material: '
+                f'{_esc(", ".join(card["cited_ids_not_in_portfolio"]))}</span>')
+    return f"""
+<div class="band"><p class="name">{_esc(o.get('name'))}</p>
+<div class="focus fit" data-max="30" data-min="20" data-field="focus">{_esc(c.get('focus'))}</div></div>
+<div class="body">
+ <div class="col" style="flex:1.25"><h3>Questions their work asks</h3>
+  <div class="fit" data-max="28" data-min="17" data-field="core_questions">{ol('core_questions')}</div></div>
+ <div class="col"><h3>Methods &amp; models</h3>
+  <div class="fit" data-max="25" data-min="16" data-field="models_approaches"><div class="chips">{models}</div></div></div>
+ <div class="col" style="flex:.8"><h3>Expertise</h3>
+  <div class="fit" data-max="25" data-min="16" data-field="themes"><div class="chips">{themes}</div></div></div>
+</div>
+<div class="lower three">
+ <div class="col"><h3>Recent directions</h3>
+  <div class="fit" data-max="24" data-min="15" data-field="recent_directions">{ul('recent_directions')}</div></div>
+ <div class="col"><h3>Gaps in their work</h3>
+  <div class="fit" data-max="24" data-min="15" data-field="gaps">{ul('gaps')}</div></div>
+ <div class="col" style="flex:1.3"><h3>Likely to ask</h3>
+  <div class="fit" data-max="24" data-min="15" data-field="will_ask">{ol('will_ask')}</div></div>
+</div>
+<div class="foot"><span>{warn or 'Generated by ' + _esc(src.get('model')) + ' from grant and paper abstracts. Do not contact reviewers about an application.'}</span>
+<span>{_esc((src.get('generated_at') or '')[:10])}</span></div>
+"""
+
+
 def _front(card: dict[str, Any]) -> str:
+    if card.get("kind") == "reviewer":
+        return _front_reviewer(card)
     if (card.get("illustration") or {}).get("data_uri"):
         return _front_with_image(card)
     o, f = card["officer"], card["facts"]
@@ -487,6 +681,8 @@ def _front(card: dict[str, Any]) -> str:
 
 
 def _back(card: dict[str, Any]) -> str:
+    if card.get("kind") == "reviewer":
+        return _back_reviewer(card)
     o, c = card["officer"], card["content"]
     qs = "".join(f"<li>{_esc(q)}</li>" for q in c.get("core_questions") or [])
     models = "".join(f'<span class="chip">{_esc(m)}</span>' for m in c.get("models_approaches") or [])
@@ -527,7 +723,8 @@ def card_fragment(card: dict[str, Any], side: str) -> str:
     """One side of the card as a self-contained <div> (needs CARD_CSS, FONT_CSS and
     FIT_JS's nrFit() to size the text)."""
     inner = _front(card) if side == "front" else _back(card)
-    return f'<div class="nrcard {side}">{inner}</div>'
+    extra = " reviewer" if card.get("kind") == "reviewer" else ""
+    return f'<div class="nrcard {side}{extra}">{inner}</div>'
 
 
 def _page(body: str, size: tuple[int, int]) -> str:
@@ -625,7 +822,10 @@ def _render_cards(cards: list[tuple[dict[str, Any], str | Path]],
 
 def _sort_key(card: dict[str, Any]) -> tuple:
     name = card["officer"].get("name") or card["portfolio_id"]
-    return (card.get("kind") != "program_officer", name.split()[-1].lower(), name.lower())
+    if card.get("kind") == "reviewer":  # by study section, then last name
+        secs = card["officer"].get("sections") or ["~"]
+        return (False, secs[0], name.split()[-1].lower(), name.lower())
+    return (card.get("kind") != "program_officer", "", name.split()[-1].lower(), name.lower())
 
 
 def build_deck(cards_and_files: list[tuple[dict[str, Any], dict[str, Path]]],

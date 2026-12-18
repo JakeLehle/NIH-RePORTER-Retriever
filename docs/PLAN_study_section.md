@@ -123,10 +123,11 @@ similar/similar_grants.json        # 500 ranked, resolved records (abstract, sec
 overlap/overlap_report.md|json     # PASS/WARN/STOP, per-hit verdict + shared/different points
 sections/section_ranking.csv|md    # score, kind, n grants, top similar grants per section
 rosters/<SRG>.json                 # members (standing/temporary), source URLs, fetched date
-members/rv_<profile_id>/grants.json, pubs.json, summary.json, card/*.png
-cards/reviewer_deck.pdf|pptx       # one deck per section, or all
+members/rv_<name>/member.json, pubs.json; grants/rv_<name>.json
+summaries/rv_<name>.json|md        # reviewer summary (S3)
+cards/rv_<name>.json|_front.png|_back.png|.pdf, cards/deck.pdf|pptx   # all members, by section
 fit/member_fit.csv, section_fit.md
-atlas_reviewers/network.html       # reviewer atlas with the aims node
+atlas/network.html, atlas/build/   # reviewer network with the aims node (per run; atlas.path to share)
 sweet_spot.md|html                 # written by `nih-reporter sweetspot`
 ```
 
@@ -168,10 +169,10 @@ get a `kind` parameter instead of being forked.
 - [x] P2.6 Tests: roster HTML fixtures (anonymized), name collisions, PubMed XML fixture, offline fallback.
 
 ### Phase S3: reviewer summaries, cards, reviewer atlas (PR "Study-section mode: reviewer cards + atlas")
-- [ ] P3.1 `kind="reviewer"` in summarize: grant digests (existing prompt) + paper digests (`reviewer_digest.txt`), synthesis (`reviewer_synthesis.txt`): expertise, methods/model systems, recent directions (from papers), what their funding covers, open questions and gaps in their own work.
-- [ ] P3.2 Reviewer card variant: front (name, institution, section, standing/temporary, charts of grants by year and papers by topic), back (core questions, methods, recent directions, gaps, "what they will ask"). Reuses FIT_JS text fitting, and SDXL images when enabled.
-- [ ] P3.3 Reviewer atlas: separate store, nodes coloured by section, aims node, Louvain modules named by the LLM.
-- [ ] P3.4 Tests with FakeOllama (new canned replies), e2e on the fake server.
+- [x] P3.1 `kind="reviewer"` in summarize: grant digests (existing prompt) + paper digests (`reviewer_digest.txt`), synthesis (`reviewer_synthesis.txt`): expertise, methods/model systems, recent directions (from papers), what their funding covers, open questions and gaps in their own work.
+- [x] P3.2 Reviewer card variant: front (name, institution, section, standing/temporary, charts of grants by year and papers by topic), back (core questions, methods, recent directions, gaps, "what they will ask"). Reuses FIT_JS text fitting, and SDXL images when enabled.
+- [x] P3.3 Reviewer atlas: separate store, nodes coloured by section, aims node, Louvain modules named by the LLM.
+- [x] P3.4 Tests with FakeOllama (new canned replies), e2e on the fake server.
 
 ### Phase S4: fit, novelty, sweet spot (PR "Study-section mode: fit + sweet spot")
 - [ ] P4.1 `fit.py` + `member_fit.txt`: per-member class, score, questions addressed, likely critiques, what would excite them.
@@ -231,3 +232,16 @@ New:
   Armstrong ND) and a middle name used as surname (Fonseca publishing as Carvalho CMB) are
   retried as variants; common names (Li Wei: 11,072 hits) are narrowed with `[ad]` words.
   SEP rosters are not implemented (no standing roster or CSR page).
+- 2026-12-18: S2 merged (PR #12). Phase S3 built (P3.1–P3.4), 146 tests pass. Live run on
+  the S2 output (37 GHD reviewers) with a fake LLM: 37 summaries, 37 cards (74-slide deck),
+  reviewer network of 37 nodes / 69 links / 6 modules with the aims as a star node; CLI in
+  46 s, Snakemake path 152/152 jobs, rerun is a no-op. Deviations from the plan: (1) no
+  per-paper digests: titles + abstracts go straight into one synthesis call per reviewer,
+  shortened evenly to `max_paper_chars` (18,000), middle-author papers dropped first when
+  they do not fit (saves ~40 LLM calls per reviewer); (2) the network lives in
+  `study_section/atlas/` per run, not a shared `atlas_reviewers/`, because the aims node
+  is run-specific (`study_section.atlas.path` shares one); (3) the card front shows papers
+  by year and grant types as text, not "papers by topic" (no topic model). Reviewer
+  vectors include their papers (title + abstract), not only grants, since many reviewers
+  have 1–2 grants. Steps run when `study_section.reviewers.enabled` is true, or when it is
+  null and `summarize.enabled` is true; `nih-reporter ss --members-only` stops after S2.

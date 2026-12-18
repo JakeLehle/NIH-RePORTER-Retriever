@@ -82,6 +82,17 @@ study_section:
     # Fix a wrong or ambiguous match by name ("LAST, FIRST"): a profile id, or null to skip.
     # e.g. {"SMITH, JANE": 12345678, "DOE, JOHN": null}
     overrides: {}
+  reviewers:                  # S3: summaries, flashcards and a network of the members (local LLM)
+    enabled: null             # null = same as summarize.enabled; false = stop after members' grants/papers
+    cards: true               # reviewer flashcards + cards/deck.pptx, deck.pdf
+    atlas: true               # reviewer network (atlas/network.html) with your aims as a star node
+    max_paper_chars: 18000    # paper titles + abstracts sent to the LLM per reviewer (shortened evenly)
+    prompt: workflow/prompts/reviewer_synthesis.txt
+    card_prompt: workflow/prompts/reviewer_flashcard.txt
+  atlas:                      # reviewer network; embedding model, top_k etc. come from the atlas block
+    path: null                # null = <study_section>/atlas (one per run; never mixed with officers)
+    anchor: true              # show your aims as a node linked to the most similar reviewers
+    anchor_top_k: 5
 
 # Filters applied to EVERY search.
 filters:
