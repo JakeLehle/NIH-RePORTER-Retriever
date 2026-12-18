@@ -154,6 +154,20 @@ server's A/B test found reasoning output ("thinking") was the main cost.
       refresh (draws 0); check cards, deck and network.html; switch scheduling to
       `RESUBMIT_EVERY=30days` and remove the gpu030 crontab.
 
+### Study-section mode (plan: docs/PLAN_study_section.md)
+- [x] Phase S1 in code (2026-12-18): similar funded grants + their latest competing review,
+      overlap screen (embeddings + LLM side by side), ranked study sections with CSR's index,
+      `nih-reporter studysection` / `ss`, `nih-reporter doctor`, `run --target study_section`,
+      Snakemake rules `ss_similar → ss_overlap → ss_sections`. Live run (fake LLM): 500
+      similar grants, 437 in the pool, top sections GHD, GCAT, MNG.
+- [ ] **On the server:** `nih-reporter doctor -c config/config_matchmaker.yaml` on a gpu2v100
+      compute node (all hosts OK except PubMed is fine for now); then
+      `nih-reporter studysection config/specific_aims.pdf -c config/config_matchmaker.yaml`;
+      read `results_mm/study_section/overlap/overlap_report.md` (are the verdicts sensible
+      with qwen3.8:27b?) and `sections/section_ranking.md` (do the top sections match where
+      you'd expect your grant to go?). Try `--activity-code R01`.
+- [ ] Phase S2: rosters, member resolution, member grants + papers.
+
 ### Later: speed and upkeep
 - [ ] Decide if the summary time is worth it once quality is graded.
 - [ ] Shorter digest prompt / smaller digest model, with a larger model for synthesis only.

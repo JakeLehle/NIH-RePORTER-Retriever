@@ -24,10 +24,16 @@ Flashcards, if cards.enabled (needs summaries):
     _back.png, .pdf -> cards/deck.pptx + deck.pdf
     (+ if cards.image.backend: cards/*.json -> cards/images/manifest.json, drawn on the fronts)
 
+Study-section mode, if study_section.enabled (workflow/rules/study_section.smk):
+    aims -> study_section/similar/similar_grants.json (Matchmaker similar grants + study sections)
+    -> study_section/overlap/overlap_report.md (overlap screen, local LLM)
+    -> study_section/sections/section_ranking.md (ranked study sections)
+
 Run from the repository root:
     snakemake -s workflow/Snakefile --configfile config/config.yaml --cores 1 --resources ollama=1
     ... retrieve      # Phase 1 only (plus Matchmaker if enabled)
     ... matchmaker    # just the Matchmaker step, to check the officer cutoff
+    ... study_section # just the study-section mode
 """
 
 import json
@@ -89,6 +95,8 @@ ATLAS_CFG = config.get("atlas") or {}
 ATLAS = bool(ATLAS_CFG.get("enabled", False)) and SUMMARIZE
 ATLAS_PATH = Path(ATLAS_CFG.get("path") or "atlas")
 
+SS_ENABLED = bool((config.get("study_section") or {}).get("enabled", False))
+
 
 def summarize_content_cfg():
     cfg = {k: v for k, v in SUMMARIZE_CFG.items() if k not in _SPEED_KEYS}
@@ -98,7 +106,9 @@ def summarize_content_cfg():
 
 # Searches from the input tables are known now; with Matchmaker on, the selected
 # officers are added once the matchmaker checkpoint has run.
-TABLE_SPECS = build_queries(INPUTS, FILTERS, base_dir=".", allow_empty=MATCHMAKER)
+TABLE_SPECS = build_queries(INPUTS, FILTERS, base_dir=".", allow_empty=MATCHMAKER or SS_ENABLED)
+# A study-section-only run (no tables, no Matchmaker) has no portfolio searches.
+PORTFOLIOS = MATCHMAKER or bool(TABLE_SPECS)
 
 
 def all_specs(via_checkpoint=True):
@@ -165,6 +175,8 @@ GRANT_MANIFEST = OUT / "grants" / "manifest.json"
 
 
 def phase1(wildcards=None):
+    if not PORTFOLIOS:
+        return []
     return [
         GRANT_MANIFEST,
         OUT / "database" / "portfolio.tsv",
@@ -210,6 +222,7 @@ rule all:
         summaries,
         card_targets,
         atlas_targets,
+        lambda wc: ss_targets() if SS_ENABLED else [],
 
 
 # Phase 1 only (no LLM):  snakemake ... retrieve
@@ -556,3 +569,7 @@ rule atlas_build:
             pipeline.write_json(res, output[0])
         finally:
             release(h)
+
+
+if SS_ENABLED:
+    include: "rules/study_section.smk"

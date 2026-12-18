@@ -44,6 +44,32 @@ matchmaker:
     min_projects: 2        # officers below this are dropped first (2 = drop single-grant officers)
     max_officers: null     # optional hard cap
 
+# Study-section mode: which study section will review your aims, and does the work overlap
+# with grants NIH already funds? Uses Matchmaker's similar funded grants and the study
+# section that reviewed each one. Outputs go to {output_dir}/study_section/.
+# Preview without the full pipeline:  nih-reporter studysection config/specific_aims.txt
+# In a run:                           nih-reporter run CONFIG --target study_section
+study_section:
+  enabled: false
+  aims: null                  # null = matchmaker.aims_file
+  embed_model: null           # null = atlas.embed_model (nomic-embed-text)
+  similar:
+    limit: 500                # Matchmaker's similar projects (500 is its maximum)
+    recent_fy: 5              # pool = grants funded in the last 5 NIH fiscal years
+    activity_codes: []        # e.g. [R01] to rank sections for an R01 application
+  overlap:                    # side-by-side check with the most similar funded grants (local LLM)
+    enabled: true
+    check_top: 10             # most similar grants (by embedding) read by the LLM
+    cosine_flag: 0.85         # ...plus any grant at or above this cosine similarity
+    stop_on: null             # null = warn only; partial | substantial = stop the run there
+  sections:
+    n_sections: 3             # standing study sections to select (for rosters, later phases)
+    include_sep: false        # allow special emphasis panels to be selected
+    pin: []                   # always select these codes, e.g. [GHD]
+    exclude: []               # never select these codes
+    old_review_weight: 0.5    # weight of reviews before the recent_fy window
+    cache_days: 30            # re-read CSR's index of standing sections after this many days
+
 # Filters applied to EVERY search.
 filters:
   # true  -> only currently active (funded) projects - the portfolio "right now".

@@ -85,6 +85,17 @@ class FakeOllama(BaseHTTPRequestHandler):
             reply = {"prompt": f"A stylised scientific scene of {themes}, one central subject, soft light"}
             self._send({"message": {"role": "assistant", "content": json.dumps(reply)}})
             return
+        if "scientific overlap" in system.lower():
+            # planted verdicts: the funded grant's text says which one to give
+            grant = user.split("FUNDED GRANT", 1)[-1]
+            verdict = ("substantial" if "overlap:substantial" in grant else
+                       "partial" if "overlap:partial" in grant else "none")
+            reply = {"verdict": verdict, "overlapping_aims": ["Aim 1"] if verdict != "none" else [],
+                     "shared": ["same enhancer question"] if verdict != "none" else [],
+                     "different": ["different cell type"], "explanation": f"Judged {verdict}.",
+                     "advice": "" if verdict == "none" else "Focus Aim 1 on a new cell type."}
+            self._send({"message": {"role": "assistant", "content": json.dumps(reply)}})
+            return
         if "name groups of nih program officers" in system.lower():
             themes = re.findall(r"Themes: ([^;\n]+)", user)
             top = max(set(themes), key=themes.count) if themes else "Mixed"

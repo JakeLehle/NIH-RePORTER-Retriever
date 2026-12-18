@@ -6,6 +6,8 @@
     nih-reporter search --po "Michael Pazin"      # quick one-off lookup, no Snakemake
     nih-reporter search --po-file my_pos.tsv      # same, for a table of officers
     nih-reporter matchmaker specific_aims.docx    # find officers for your aims (.txt/.docx/.pdf)
+    nih-reporter studysection specific_aims.pdf   # overlap screen + which study section (alias: ss)
+    nih-reporter doctor                           # can this node reach every web service?
     nih-reporter models                           # Ollama models installed / used by the config
     nih-reporter cards results/summaries/         # flashcards (PNG/PDF) + deck.pptx
     nih-reporter setup                            # one-time: Chromium for the cards (inside the env)
@@ -67,15 +69,15 @@ def create_config(project_dir):
 
 
 def _snakemake_cmd(config_yaml: str, cores: int, dry_run: bool, refresh: bool, retrieve_only: bool,
-                   snakemake_args: tuple) -> list[str]:
+                   snakemake_args: tuple, targets: tuple = (), study_section: bool = False) -> list[str]:
     # targets go right after "snakemake": options like --forcerun / --resources take a
     # variable number of values and would otherwise swallow them
-    cmd = ["snakemake"] + (["retrieve"] if retrieve_only else []) + [
+    cmd = ["snakemake"] + (["retrieve"] if retrieve_only else []) + list(targets) + [
         "-s", str(SNAKEFILE), "--configfile", config_yaml, "--cores", str(cores)]
     if dry_run:
         cmd.append("-n")
     if refresh:
-        cmd += ["--forcerun", "fetch_query", "matchmaker"]
+        cmd += ["--forcerun", "fetch_query", "matchmaker"] + (["ss_similar"] if study_section else [])
     cmd += ["--resources", "ollama=1", "atlas=1", "gpu=1"]
     return cmd + list(snakemake_args)
 
@@ -121,12 +123,16 @@ def _preflight(cfg: dict, dry_run: bool, retrieve_only: bool) -> None:
 @click.option("--refresh", is_flag=True, help="Re-query Matchmaker and the API even if results exist "
                                               "(see also: nih-reporter refresh).")
 @click.option("--retrieve-only", is_flag=True, help="Phase 1 only: retrieval and grant files, no LLM.")
+@click.option("--target", "targets", multiple=True,
+              help="Snakemake target rule or file instead of everything, e.g. study_section or matchmaker. "
+                   "Repeatable.")
 @click.argument("snakemake_args", nargs=-1, type=click.UNPROCESSED)
-def run(config_yaml, cores, dry_run, refresh, retrieve_only, snakemake_args):
+def run(config_yaml, cores, dry_run, refresh, retrieve_only, targets, snakemake_args):
     cfg = yaml.safe_load(Path(config_yaml).read_text()) or {}
-    if "--unlock" not in snakemake_args:
+    if "--unlock" not in snakemake_args and not targets:
         _preflight(cfg, dry_run, retrieve_only)
-    cmd = _snakemake_cmd(config_yaml, cores, dry_run, refresh, retrieve_only, snakemake_args)
+    cmd = _snakemake_cmd(config_yaml, cores, dry_run, refresh, retrieve_only, snakemake_args, targets,
+                         study_section=bool((cfg.get("study_section") or {}).get("enabled")))
     click.echo(" ".join(cmd))
     code = subprocess.call(cmd)
     _lock_hint(config_yaml, code)
@@ -151,7 +157,8 @@ def refresh_cmd(config_yaml, cores, dry_run, snakemake_args):
     atlas_cfg = cfg.get("atlas") or {}
     atlas_path = Path(atlas_cfg.get("path") or "atlas") if atlas_cfg.get("enabled") else None
     _preflight(cfg, dry_run, False)
-    cmd = _snakemake_cmd(config_yaml, cores, dry_run, True, False, snakemake_args)
+    cmd = _snakemake_cmd(config_yaml, cores, dry_run, True, False, snakemake_args,
+                         study_section=bool((cfg.get("study_section") or {}).get("enabled")))
     if dry_run:
         click.echo(" ".join(cmd))
         sys.exit(subprocess.call(cmd))
@@ -600,6 +607,114 @@ def models_cmd(config_yaml, host, port):
     click.echo(f"Config ({config_yaml}): summarize.ollama.model = {configured}")
     if configured and not ({configured, f"{configured}:latest"} & names):
         click.echo(f"  ! '{configured}' is not installed: run `ollama pull {configured}` or change the config.")
+
+
+@main.command("studysection",
+              help="Which study section will review your aims? Sends AIMS_FILE (.txt, .docx or .pdf) to "
+                   "Matchmaker, looks up the study section that reviewed each similar funded grant, screens "
+                   "the aims for overlap with those grants (local LLM) and ranks the study sections. Writes "
+                   "to <output_dir>/study_section/ (or --out-dir). Alias: ss.")
+@click.argument("aims_file", type=click.Path(exists=True, dir_okay=False))
+@click.option("--config", "-c", "config_yaml", type=click.Path(dir_okay=False), default="config/config.yaml",
+              show_default=True, help="study_section settings, output_dir and the Ollama model (summarize.ollama).")
+@click.option("--out-dir", help="Default: <output_dir>/study_section from the config.")
+@click.option("--no-overlap", is_flag=True, help="Skip the overlap screen (no Ollama needed).")
+@click.option("--sections-only", is_flag=True,
+              help="Stop after the section ranking (the default until rosters are added in a later phase).")
+@click.option("--activity-code", "activity_codes", multiple=True,
+              help="Only count similar grants of this activity code, e.g. R01 for an R01 application. Repeatable.")
+@click.option("--n-sections", type=int, help="Standing sections to select [default: 3].")
+@click.option("--include-sep", is_flag=True, help="Allow special emphasis panels to be selected.")
+@click.option("--pin", multiple=True, help="Always select this section code, e.g. GHD. Repeatable.")
+@click.option("--exclude", multiple=True, help="Never select this section code. Repeatable.")
+@click.option("--stop-on", type=click.Choice(["none", "partial", "substantial"]),
+              help="Stop when the overlap screen finds this level (none = warn only).")
+@click.option("--model", help="Override summarize.ollama.model for the overlap screen.")
+@click.option("--port", type=int, help="Override summarize.ollama.port.")
+def studysection_cmd(aims_file, config_yaml, out_dir, no_overlap, sections_only, activity_codes, n_sections,
+                     include_sep, pin, exclude, stop_on, model, port):
+    from . import studysection
+    from .documents import DocumentError, read_document
+    from .llm import LLMError
+    from .matchmaker import MatchmakerError
+    from .overlap import OverlapStop
+
+    cfg = (yaml.safe_load(Path(config_yaml).read_text()) or {}) if Path(config_yaml).exists() else {}
+    ss = dict(cfg.get("study_section") or {})
+
+    def override(block, key, val):
+        ss[block] = {**(ss.get(block) or {}), key: val}
+
+    if activity_codes:
+        override("similar", "activity_codes", list(activity_codes))
+    if n_sections is not None:
+        override("sections", "n_sections", n_sections)
+    if include_sep:
+        override("sections", "include_sep", True)
+    if pin:
+        override("sections", "pin", list(pin))
+    if exclude:
+        override("sections", "exclude", list(exclude))
+    if stop_on:
+        override("overlap", "stop_on", None if stop_on == "none" else stop_on)
+    cfg["study_section"] = ss
+    if model or port:
+        cfg.setdefault("summarize", {})
+        cfg["summarize"]["ollama"] = {**(cfg["summarize"].get("ollama") or {}),
+                                      **({"model": model} if model else {}), **({"port": port} if port else {})}
+    want_overlap = not no_overlap and studysection.settings(cfg)["overlap"].get("enabled", True)
+    if want_overlap and not ((cfg.get("summarize") or {}).get("ollama") or {}).get("model"):
+        raise click.UsageError("The overlap screen needs an Ollama model: give --model, a --config with "
+                               "summarize.ollama.model, or --no-overlap.")
+    try:
+        text = read_document(aims_file)
+    except DocumentError as err:
+        raise click.ClickException(str(err))
+    out = Path(out_dir) if out_dir else studysection.out_dir(cfg)
+    click.echo(f"Read {len(' '.join(text.split())):,} characters from {aims_file}; writing to {out}")
+    try:
+        res = studysection.run(text, cfg, out, overlap=want_overlap)
+    except OverlapStop as err:
+        raise click.ClickException(str(err))
+    except (MatchmakerError, LLMError) as err:
+        raise click.ClickException(str(err))
+    st = res["similar"]
+    click.echo(f"{st['grants']} similar grants; {st['in_pool']} in the pool, {st['pool_with_section']} with a "
+               "study section on record.")
+    if res["overlap"]:
+        c = res["overlap"]["counts"]
+        click.echo(f"Overlap screen: {res['overlap']['status']} ({c['substantial']} substantial, {c['partial']} "
+                   f"partial) - see {out / 'overlap' / 'overlap_report.md'}")
+    click.echo("Top study sections:")
+    for s in res["top"][:8]:
+        mark = "  <- selected" if s["key"] in res["selected"] else ""
+        click.echo(f"  {s['rank']:>2}. {s['key']:<14} {s['share']:>5.0%}  {s['n_grants']:>3} grants  "
+                   f"{s['name'][:50]}{mark}")
+    click.echo(f"Review {out / 'sections' / 'section_ranking.md'}")
+
+
+main.add_command(studysection_cmd, name="ss")
+
+
+@main.command("doctor", help="Check that this machine can reach every web service the pipeline uses "
+                             "(and, with --config, the Ollama server and models). Run it where the "
+                             "pipeline runs, e.g. on a compute node.")
+@click.option("--config", "-c", "config_yaml", type=click.Path(exists=True, dir_okay=False))
+@click.option("--timeout", type=float, default=20, show_default=True)
+def doctor_cmd(config_yaml, timeout):
+    from .doctor import check_hosts, check_ollama
+
+    rows = check_hosts(timeout)
+    if config_yaml:
+        rows += check_ollama(yaml.safe_load(Path(config_yaml).read_text()) or {})
+    for r in rows:
+        mark = click.style("OK  ", fg="green") if r["ok"] else click.style("FAIL", fg="red")
+        click.echo(f"{mark} {r['host']:<26} {r['detail']:<28} {r['purpose']}")
+    bad = [r for r in rows if not r["ok"]]
+    if bad:
+        click.echo(f"\n{len(bad)} check(s) failed. Hosts must be reachable from this node (ask your cluster "
+                   "admins, or run that step on a node with internet access).", err=True)
+        sys.exit(1)
 
 
 @main.command("list-queries", help="Show the queries a config resolves to, without calling the API.")

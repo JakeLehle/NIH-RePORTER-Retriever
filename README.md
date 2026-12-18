@@ -1,7 +1,8 @@
 # NIH RePORTER Retriever
 
 A Snakemake pipeline that finds the NIH program officers who fund work like yours, and
-then helps you learn their portfolios. It does six things:
+then helps you learn their portfolios and pick the study section that will review your
+application. It does seven things:
 - pulls every **currently funded** grant in each officer's portfolio (or a funding
   opportunity's, or a consortium's) from the [NIH RePORTER API](https://api.reporter.nih.gov/)
   into readable JSON files;
@@ -11,6 +12,8 @@ then helps you learn their portfolios. It does six things:
   **AI illustration**, collected into a click-through PowerPoint deck;
 - links officers in a **similarity network** with named modules, in an interactive
   `network.html` where clicking an officer opens their card;
+- finds the **study sections** that reviewed the funded grants most similar to your aims,
+  and screens your aims for **overlap** with those grants;
 - keeps everything current with **scheduled refreshes**;
 - writes a "what changed" report after each refresh.
 
@@ -35,6 +38,9 @@ Ollama models, and images from a local image model.
    portfolios and groups them into named modules: open `atlas/network.html` and click
    around.
 6. A monthly **refresh** keeps it all current and tells you what changed.
+7. **Study-section mode** takes the same aims, checks them for overlap with similar funded
+   grants, and ranks the study sections that reviewed those grants
+   (`study_section/sections/section_ranking.md`). See [Study sections](#study-sections).
 
 Use the summaries and cards to sharpen your aims and decide whom to contact.
 
@@ -50,6 +56,7 @@ text search for its name, rolled up into one combined portfolio).
 | 3b. Illustrations (optional) | card → image prompt (LLM) → SDXL image on the card front | A CUDA GPU; image packages in the conda env |
 | 4. Officer atlas | summaries → embeddings → Spearman network → named modules → `atlas/network.html` | An Ollama embedding model (`nomic-embed-text`) |
 | Refresh | re-pull everything, re-run only what changed → `refresh_report.md` | Scheduling: SLURM (`workflow/slurm/refresh.sbatch`) or cron/systemd |
+| Study sections (optional) | aims → similar funded grants → overlap screen (LLM) → ranked study sections → `study_section/` | `reporter.nih.gov`, `api.reporter.nih.gov`, `grants.nih.gov`; Ollama + `nomic-embed-text` for the overlap screen |
 
 ## Install
 
@@ -579,16 +586,66 @@ card is made, and the network is rebuilt at the end. Settings: `atlas.path`,
 (higher = more, smaller modules), `seed`, `center`. Changing `embed_model` re-embeds from
 the texts stored in the atlas; no re-summarising needed.
 
+## Study sections
+
+The PO mode asks "which program officer would want this?". Study-section mode asks "which
+study section will review it?", and first checks that the aims don't duplicate funded work.
+
+```bash
+nih-reporter studysection config/specific_aims.pdf -c config/config_matchmaker.yaml
+nih-reporter ss aims.docx --activity-code R01 --no-overlap      # alias; R01s only; no LLM
+nih-reporter run config/config_matchmaker.yaml --target study_section   # inside a pipeline run
+```
+
+What it does:
+
+1. **Similar funded grants.** Matchmaker's 500 most similar projects are looked up in the
+   RePORTER API (abstract, PIs, institute, study section). The pool is the grants funded in
+   the last `similar.recent_fy` (5) NIH fiscal years, optionally only some activity codes
+   (`--activity-code R01` when you are writing an R01).
+2. **Overlap screen** (`overlap/overlap_report.md`). The aims (whole and per paragraph) and
+   every similar abstract are embedded with `nomic-embed-text`. The 10 most similar grants,
+   plus any with cosine ≥ 0.85, are read side by side with your aims by the local LLM:
+   none / partial / substantial overlap, what is shared, what differs, how to stand apart.
+   Status PASS / WARN; with `overlap.stop_on: substantial` (or `--stop-on`) the run stops
+   there. This is a self-check, not NIH's official overlap review.
+3. **Study-section ranking** (`sections/section_ranking.md` and `.csv`). Each grant votes once,
+   for the section of its latest *competing* review (new or renewal; continuation years
+   repeat that review), weighted by similarity rank (1/log2(rank+1)). Reviews older than the
+   window count half. Sections are labelled from CSR's list of standing study sections
+   (read from grants.nih.gov, cached 30 days):
+   - **CSR standing**: a current CSR section, with a link to its page and roster.
+   - **not current CSR**: retired in CSR's 2020–22 reorganisation, or an institute committee.
+   - **CSR SEP / institute SEP**: special emphasis panels, also grouped by review group.
+
+   The top `sections.n_sections` (3) standing sections are selected for the next phases
+   (rosters, reviewer profiles). Use `pin` / `exclude` (or `--pin GHD`, `--exclude MNG`) to
+   change the choice, and `include_sep: true` to allow SEPs.
+
+Outputs (`<output_dir>/study_section/`): `similar/similar_grants.json` (all 500, with
+`in_pool` flags), `overlap/overlap.json` + `overlap_report.md`, and
+`sections/sections.json`, `section_ranking.md`, `section_ranking.csv`.
+
+Settings are in the `study_section:` block of the config. Rosters, reviewer profiles and
+the "sweet spot" report crossing PO fit with study-section fit come in later phases
+(plan: `docs/PLAN_study_section.md`).
+
+Run `nih-reporter doctor` on the node that will run the pipeline: it checks that every web
+service the modes use is reachable (compute nodes are often more locked down than login
+nodes).
+
 ## Command reference
 
 | Command | What it does |
 |---|---|
 | `nih-reporter create-config DIR` | Starter project: config.yaml, input tables, aims template |
 | `nih-reporter list-queries CONFIG` | Show the searches a config resolves to (no API calls) |
-| `nih-reporter run CONFIG [--cores N] [--retrieve-only] [--refresh] [-n]` | Run the pipeline (extra args go to snakemake) |
+| `nih-reporter run CONFIG [--cores N] [--retrieve-only] [--refresh] [--target RULE] [-n]` | Run the pipeline, or only a target such as `study_section` (extra args go to snakemake) |
 | `nih-reporter refresh CONFIG` | Re-pull everything, re-run what changed, write `refresh_report.md` |
 | `nih-reporter search --po NAME / --po-file F / --opportunity ID / --text T` | One-off retrieval without a config |
 | `nih-reporter matchmaker AIMS(.txt/.docx/.pdf) [--method ...]` | Find officers for your aims; preview the cutoff (`selection.md`) |
+| `nih-reporter studysection AIMS [--activity-code R01] [--no-overlap] [--pin CODE]` (alias `ss`) | Overlap screen + ranked study sections for your aims |
+| `nih-reporter doctor [--config CONFIG]` | Check that this node reaches every web service (and Ollama models) |
 | `nih-reporter summarize GRANT_FILE --model M` | Summarise one grant file |
 | `nih-reporter cards SUMMARIES [--images/--no-images] [--no-deck]` | Flashcards + deck from summaries |
 | `nih-reporter illustrate CARDS_DIR [--force]` | (Re)draw card illustrations, re-render cards + deck |
@@ -613,6 +670,8 @@ the texts stored in the atlas; no re-summarising needed.
   `nih-reporter run CONFIG --forcerun card_images card_render`.
 - **Out of GPU memory in the image step.** Ollama should be unloaded automatically; check
   that nothing else is using the GPU, or lower `cards.image.size` to 768.
+- **A step can't reach a website on a compute node.** Run `nih-reporter doctor` there; it
+  lists each host the pipeline needs and whether it answers.
 - **A summary cites grant numbers that aren't in the portfolio.** It's flagged at the top
   of the report. Larger models do this less (see "Speed").
 
@@ -637,10 +696,11 @@ workflow/Snakefile      [matchmaker checkpoint] → query_spec → fetch_query �
                         → card_content → [card_images] → card_render → card_deck
                         → atlas_add (per officer) → atlas_build
                         (+ flatten_query, build_database, reports)
-workflow/prompts/       LLM prompt templates (summaries, flashcard, image prompt, module names)
+workflow/rules/study_section.smk   ss_similar → ss_overlap → ss_sections (if study_section.enabled)
+workflow/prompts/       LLM prompt templates (summaries, flashcard, image prompt, module names, overlap check)
 workflow/slurm/         refresh.sbatch: scheduled refresh on a SLURM GPU node
 profiles/server/        Snakemake profile for unattended runs
-docs/                   scheduling.md, CHECKLIST.md, PLAN_cards_atlas.md
+docs/                   scheduling.md, CHECKLIST.md, PLAN_cards_atlas.md, PLAN_study_section.md
 nih_reporter/
   api.py                RePORTER client (paging, retries, throttle)
   queries.py            input tables + filters → searches
@@ -657,6 +717,11 @@ nih_reporter/
   atlas.py              officer atlas: SQLite store, embeddings, similarity, modules, build
   viewer.py             self-contained network.html (templates/network.html, assets/js/vis-network)
   refresh.py            refresh snapshots, "what changed" diff and report
+  similar.py            study-section mode: similar funded grants + their latest competing review
+  overlap.py            overlap screen: embeddings + LLM side-by-side, PASS/WARN/STOP
+  sections.py           study-section parsing, CSR index, ranking, reports
+  studysection.py       study-section settings and the steps used by the CLI and Snakemake
+  doctor.py             host and Ollama checks (nih-reporter doctor)
   cli.py                nih-reporter command
 tests/                  offline tests (fake RePORTER / Matchmaker responses + fake Ollama server)
 ```
