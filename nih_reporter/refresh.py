@@ -28,8 +28,10 @@ def _read(path: Path) -> Any:
         return json.load(fh)
 
 
-def snapshot(out_dir: str | Path, atlas_path: str | Path | None = None) -> dict[str, Any]:
-    """The state of a results folder (and atlas) worth comparing between refreshes."""
+def snapshot(out_dir: str | Path, atlas_path: str | Path | None = None,
+             ss_dir: str | Path | None = None) -> dict[str, Any]:
+    """The state of a results folder (and atlas, and study-section folder) worth comparing
+    between refreshes."""
     out = Path(out_dir)
     snap: dict[str, Any] = {"taken_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                             "portfolios": {}, "selected_officers": [], "modules": {}, "summaries": {}}
@@ -69,7 +71,44 @@ def snapshot(out_dir: str | Path, atlas_path: str | Path | None = None) -> dict[
                 for k in m.get("members") or []:
                     snap["modules"][k] = {"module": int(mid), "name": m.get("name") or f"Module {mid}"}
             snap["atlas_built_at"] = b.get("built_at")
+    if ss_dir:
+        ss = Path(ss_dir)
+        roster = ss / "rosters" / "members.json"
+        if roster.exists():
+            r = _read(roster)
+            snap["ss_sections"] = [s["key"] for s in r.get("sections") or []]
+            snap["reviewers"] = {m["key"]: {"name": m.get("name"),
+                                            "sections": {x["section"]: x.get("role") for x in m.get("sections") or []}}
+                                 for m in r.get("members") or []}
+        fit = ss / "fit" / "section_fit.json"
+        if fit.exists():
+            f = _read(fit)
+            snap["ss_recommended"] = f.get("recommended")
+            snap["ss_scores"] = {x["section"]: x["score"] for x in f.get("sections") or []}
     return snap
+
+
+def roster_changes(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any] | None:
+    """Who joined or left each study section's roster (standing or temporary) between snapshots."""
+    if "reviewers" not in after:
+        return None
+    br, ar = before.get("reviewers") or {}, after["reviewers"]
+    sections = []
+    for sec in after.get("ss_sections") or []:
+        b = {k: v["sections"][sec] for k, v in br.items() if sec in v["sections"]}
+        a = {k: v["sections"][sec] for k, v in ar.items() if sec in v["sections"]}
+        if sec not in (before.get("ss_sections") or []):
+            sections.append({"section": sec, "new_section": True, "n": len(a), "joined": [], "left": [], "role": []})
+            continue
+        sections.append({
+            "section": sec, "new_section": False, "n": len(a),
+            "joined": sorted((ar[k]["name"], a[k]) for k in set(a) - set(b)),
+            "left": sorted((br[k]["name"], b[k]) for k in set(b) - set(a)),
+            "role": sorted((ar[k]["name"], b[k], a[k]) for k in set(a) & set(b) if a[k] != b[k])})
+    dropped = sorted(set(before.get("ss_sections") or []) - set(after.get("ss_sections") or []))
+    return {"sections": sections, "sections_dropped": dropped,
+            "recommended_before": before.get("ss_recommended"), "recommended_after": after.get("ss_recommended"),
+            "scores_before": before.get("ss_scores") or {}, "scores_after": after.get("ss_scores") or {}}
 
 
 def diff(before: dict[str, Any], after: dict[str, Any], started_at: str | None = None) -> dict[str, Any]:
@@ -115,6 +154,7 @@ def diff(before: dict[str, Any], after: dict[str, Any], started_at: str | None =
         "module_names_before": sorted({v["name"] for v in bm.values()}),
         "module_names_after": sorted({v["name"] for v in am.values()}),
         "llm_work": work,
+        "study_section": roster_changes(before, after),
     }
 
 
@@ -164,6 +204,28 @@ def render_markdown(report: dict[str, Any], meta: dict[str, Any]) -> str:
         lines += [f"- **New in the atlas:** {k}" for k in report["atlas_new_officers"]]
     if report["module_names_after"]:
         lines += ["", f"Modules now: {'; '.join(report['module_names_after'])}"]
+    ss = report.get("study_section")
+    if ss:
+        lines += ["", "## Study-section rosters", ""]
+        rb, ra = ss.get("recommended_before"), ss.get("recommended_after")
+        if ra:
+            lines.append(f"- **Recommended section:** {ra}" + (f" (was {rb})" if rb and rb != ra else "")
+                         + "".join(f"; {k} score {ss['scores_before'].get(k, 0):.2f} → {v:.2f}"
+                                   for k, v in ss["scores_after"].items()
+                                   if k in ss["scores_before"] and abs(ss["scores_before"][k] - v) >= 0.01))
+        for x in ss["sections_dropped"]:
+            lines.append(f"- **{x}** is no longer among the selected sections")
+        for x in ss["sections"]:
+            if x["new_section"]:
+                lines.append(f"- **{x['section']}**: newly selected ({x['n']} members)")
+                continue
+            if not (x["joined"] or x["left"] or x["role"]):
+                lines.append(f"- **{x['section']}**: no roster changes ({x['n']} members)")
+                continue
+            lines.append(f"- **{x['section']}** ({x['n']} members):")
+            lines += [f"  - joined: {n} ({r})" for n, r in x["joined"]]
+            lines += [f"  - left: {n} (was {r})" for n, r in x["left"]]
+            lines += [f"  - {n}: {r0} → {r1}" for n, r0, r1 in x["role"]]
     return "\n".join(lines) + "\n"
 
 

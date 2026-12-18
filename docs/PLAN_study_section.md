@@ -177,11 +177,11 @@ get a `kind` parameter instead of being forked.
 - [x] P3.4 Tests with FakeOllama (new canned replies), e2e on the fake server.
 
 ### Phase S4: fit, novelty, sweet spot (PR "Study-section mode: fit + sweet spot")
-- [ ] P4.1 `fit.py` + `member_fit.txt`: per-member class, score, questions addressed, likely critiques, what would excite them.
-- [ ] P4.2 Section fit (`section_fit.txt`): aims coverage table (aim × member), sweet-band share, novelty, verdict + recommended section with reasons, ready for the PHS Assignment Request Form.
-- [ ] P4.3 `sweetspot.py` + `nih-reporter sweetspot --po-run results_mm --ss-run results_mm/study_section`: PO × section matrix, scatter in `sweet_spot.html`, top-3 pairs with framing advice (which aim to lead with, which terms to use, what novelty to emphasize, which critiques to pre-empt).
-- [ ] P4.4 Refresh support (rosters change each cycle; the diff report shows joined/left members).
-- [ ] P4.5 README section, `docs/CHECKLIST.md` steps, config comments, policy note.
+- [x] P4.1 `fit.py` + `member_fit.txt`: per-member class, score, questions addressed, likely critiques, what would excite them.
+- [x] P4.2 Section fit (`section_fit.txt`): aims coverage table (aim × member), sweet-band share, novelty, verdict + recommended section with reasons, ready for the PHS Assignment Request Form.
+- [x] P4.3 `sweetspot.py` + `nih-reporter sweetspot --po-run results_mm --ss-run results_mm/study_section`: PO × section matrix, scatter in `sweet_spot.html`, top-3 pairs with framing advice (which aim to lead with, which terms to use, what novelty to emphasize, which critiques to pre-empt).
+- [x] P4.4 Refresh support (rosters change each cycle; the diff report shows joined/left members).
+- [x] P4.5 README section, `docs/CHECKLIST.md` steps, config comments, policy note.
 
 ## 7. Server test notes (per phase)
 
@@ -247,3 +247,19 @@ New:
   vectors include their papers (title + abstract), not only grants, since many reviewers
   have 1–2 grants. Steps run when `study_section.reviewers.enabled` is true, or when it is
   null and `summarize.enabled` is true; `nih-reporter ss --members-only` stops after S2.
+- 2026-12-18: S3 merged (PR #13). Phase S4 built (P4.1–P4.5), 156 tests pass. Design points
+  settled: (1) the aims are split on "Aim N" / "Specific Aim N" headings, else by the LLM
+  (`aims_split.txt`), else kept whole; (2) member fit runs per rvid in Snakemake (`ss_fit`),
+  then one `ss_section_fit`; (3) PO fit = mean of the Matchmaker share (count ÷ top
+  officer's count) and the aims' percentile in the officer atlas. Formulas: member fit =
+  0.4 × percentile(anchor rho) + 0.6 × class score (core 1 / adjacent 0.8 / peripheral 0.35 /
+  outside 0); novelty = 0.5 × LLM novelty_to_them + 0.5 × percentile(1 − max cosine to the
+  member's items); section score = 0.4 × aims covered (≥ 2 core/adjacent) + 0.35 × top-3 fit
+  + 0.25 × adjacent share; pair = PO fit × section × (0.5 + 0.5 × novelty). `ss_sweetspot`
+  runs in Snakemake only when Matchmaker and summarize are on; otherwise use
+  `nih-reporter sweetspot`. The refresh report lists reviewers who joined or left and a
+  changed recommended section (rosters are re-read after `cache_days`). Live runs with a
+  fake LLM: CLI on the 37 GHD reviewers → 3 aims by headings, 8 core / 6 adjacent /
+  10 peripheral / 13 outside, GHD 0.76 (50 s); full Snakemake (PO mode + study section,
+  2 sections) 318/318 jobs, 3 officers × GCAT/GHD, recommended GCAT (0.80), top pair
+  Gilchrist × GCAT (0.64). Real-LLM run on Arc still open.

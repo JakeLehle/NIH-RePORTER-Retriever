@@ -1,6 +1,6 @@
-# Study-section mode: status and handoff (after S1–S3)
+# Study-section mode: status and handoff (S1–S4)
 
-Written 2026-12-18 before starting Phase S4. Read this first when resuming; the full design
+Written 2026-12-18 before Phase S4; updated when S4 was built. Read this first when resuming; the full design
 is in `docs/PLAN_study_section.md` (decisions §2, phases §6, progress log §10).
 
 ## Where things stand
@@ -10,13 +10,13 @@ is in `docs/PLAN_study_section.md` (decisions §2, phases §6, progress log §10
 | S1 | similar funded grants → overlap screen → ranked study sections | #11 | merged |
 | S2 | rosters → reviewers matched to RePORTER profiles → their grants + papers | #12 | merged |
 | S3 | reviewer summaries → reviewer flashcards → reviewer network with the aims node | #13 | merged |
-| S4 | fit, novelty, sweet spot (P4.1–P4.5) | – | not started |
+| S4 | aims split → member fit + novelty → section fit → PO × section sweet spot; refresh roster changes | #14 | open |
 
 - Repo `JakeLehle/NIH-RePORTER-Retriever`. Work branch: `claude/nih-grants-portfolio-scraper-qa9bku`.
   The user merges PRs into `main` himself. After a merge, fast-forward the branch to
   `origin/main` before the next phase.
-- Tests: 146 pass (`test_study_section.py` 14, `_s2.py` 20, `_s3.py` 12, plus the earlier
-  PO-mode suites).
+- Tests: 156 pass (`test_study_section.py` 14, `_s2.py` 20, `_s3.py` 12, `_s4.py` 10, plus
+  the earlier PO-mode suites).
 
 ## Pipeline, end to end
 
@@ -31,13 +31,19 @@ aims (.txt/.docx/.pdf)
  S3  reviewers.summarize_reviewer   grant digests + papers → one synthesis per reviewer
      cards.build_card (kind=reviewer) → render → deck
      atlas.Atlas.add_summary / atlas.build(anchor=aims) → network.html
+ S4  fit.split_aims             "Aim N" headings → else LLM (aims_split.txt) → else the whole page; + aims embedding
+     fit.member_fit             per reviewer: LLM class + per-aim level + novelty_to_them; anchor rho; closest item
+     fit.section_fit            score members, coverage per aim, section score, LLM verdict → recommended section
+     sweetspot.build            PO fit (Matchmaker share + officer-atlas percentile) × section → pairs + advice
 ```
 
 Orchestration lives in `nih_reporter/studysection.py`, which both the CLI and Snakemake use:
 `settings`, `out_dir`, `atlas_settings`, `reviewers_enabled`, `card_settings`, `run_similar`,
 `run_overlap`, `run_sections`, `run_rosters`, `run_member(s)`, `members_report`,
-`run_reviewer_summary`, `run_reviewer_card`, `run_reviewer_atlas`, `run_reviewers`, and
-`run(text, cfg, out, overlap, members, reviewers)`.
+`run_reviewer_summary`, `run_reviewer_card`, `run_reviewer_atlas`, `run_reviewers`,
+`fit_enabled`, `fit_sections`, `run_aims`, `run_member_fit`, `run_section_fit`, `run_fit`, and
+`run(text, cfg, out, overlap, members, reviewers, fit)`. The sweet spot is `sweetspot.build`
+(it reads both a PO run and a study-section run).
 
 ## Output layout (`<output_dir>/study_section/`)
 
@@ -53,14 +59,22 @@ summaries/rv_<key>.json|md, summaries/cache/             (S3)
 cards/rv_<key>.json|_front.png|_back.png|.pdf, deck.pptx|pdf, cards/cache/   (S3)
 atlas/atlas.sqlite, network.html, build/*.tsv|build.json (S3; build/anchor_similarity.tsv = aims vs each reviewer)
 atlas_added/rv_<key>.json, build.json                    (S3, Snakemake markers)
+fit/aims.json                                            (S4; method, aims[{id,title,summary}], text, embedding)
+fit/members/rv_<key>.json, fit/cache/                    (S4; one fit per reviewer, LLM replies cached)
+fit/section_fit.json|md, member_fit.json|csv             (S4; recommended section, coverage, verdicts)
+sweet_spot.json|md|html, sweet_spot_cache/               (S4; PO × section matrix, scatter, advice)
 ```
 
 ## Entry points
 
 - CLI `nih-reporter studysection AIMS` (alias `ss`): `--no-overlap`, `--sections-only`,
-  `--members-only`, `--meetings N`, `--activity-code`, `--n-sections`, `--include-sep`,
+  `--members-only`, `--no-fit`, `--meetings N`, `--activity-code`, `--n-sections`, `--include-sep`,
   `--pin`, `--exclude`, `--stop-on`, `--model`, `--port`, `--out-dir`, `-c CONFIG`.
   It needs an Ollama model when the overlap screen or the reviewer steps run.
+- CLI `nih-reporter sweetspot`: `-c` (default `config/config_matchmaker.yaml`), `--po-run`
+  (default `output_dir`), `--ss-run` (default the study-section dir), `--out`, `--top-pairs`,
+  `--no-llm` (matrix only), `--model`, `--port`. Needs `summaries/po_*.json` in the PO run and
+  `fit/section_fit.json` in the study-section run.
 - Snakemake: `workflow/rules/study_section.smk` is included when `study_section.enabled`.
   `nih-reporter run CONFIG --target study_section`. The rules are:
   - S1: `ss_similar → ss_overlap → ss_sections`.
@@ -68,6 +82,9 @@ atlas_added/rv_<key>.json, build.json                    (S3, Snakemake markers)
   - S3: `ss_summary → ss_summaries` (marker `summaries/reviewers.done`),
     `ss_card_content → [ss_card_images] → ss_card_render → ss_card_deck`, and
     `ss_atlas_add → ss_atlas_build`.
+  - S4: `ss_aims → ss_fit` (one per rvid) `→ ss_section_fit`, then `ss_sweetspot` when
+    Matchmaker and summarize are on (it needs `summaries/po_*.json`). Flags in the .smk:
+    `SS_FIT`, `SS_SWEET`.
   - `ss_targets()` adds the deck and the atlas build when they are enabled. The wildcard
     `rvid = rv_...` is constrained, so it never collides with the officer rules (`po_|opp_|txt_|group_`).
 - `nih-reporter doctor` checks that every host is reachable and that Ollama models are available.
@@ -83,6 +100,8 @@ roster: enabled, meetings 3, cache_days 30
 members: fiscal_years 5, resolve_fiscal_years 10, pub_years 5, max_pubs 40, cache_days 30, overrides {}
 reviewers: enabled null (→ summarize.enabled), cards, atlas, max_paper_chars 18000, prompt, card_prompt
 atlas: path null (→ <study_section>/atlas), anchor true, anchor_top_k 5   (other keys come from top-level atlas:)
+fit: enabled null (→ reviewers on), embed_weight 0.4, prompt, section_prompt, aims_prompt
+sweet_spot: enabled true, top_pairs 3, po_top 10, prompt
 ncbi (top level): email null, api_key_env NCBI_API_KEY (the key is read only from the env var)
 ```
 
@@ -155,6 +174,26 @@ ncbi (top level): email null, api_key_env NCBI_API_KEY (the key is read only fro
 - Policy: every reviewer output carries "NIH policy: do not contact study-section members
   about an application." No contact details are stored (the card `email` is always None).
 
+**S4** (`fit.py`, `sweetspot.py`; prompts `aims_split.txt`, `member_fit.txt`, `section_fit.txt`,
+`sweet_spot.txt`)
+- Aims split: `fit.aims_from_headings` needs at least 2 distinct numbered "Aim N" /
+  "Specific Aim N" headings (Arabic or Roman). Otherwise the LLM splits; otherwise one aim.
+- Member fit = 0.4 × percentile(anchor rho) + 0.6 × class score (core 1, adjacent 0.8,
+  peripheral 0.35, outside 0). Novelty = 0.5 × LLM novelty_to_them (high 1 / medium 0.5 /
+  low 0) + 0.5 × percentile(1 − max cosine of the aims to any of the reviewer's items).
+  A reviewer with no grants and no papers is class "unknown", no LLM call, no score.
+- Section score = 0.4 × share of aims covered (≥ 2 core/adjacent members) + 0.35 × mean of
+  the top-3 member fits + 0.25 × adjacent share. The LLM adds the verdict and the text for
+  the PHS Assignment Request Form (never member names, never "contact").
+- The overlap status is reported only when `overlap/overlap.json` is newer than
+  `similar/similar_grants.json` (so a `--no-overlap` run does not show an old result).
+- PO fit = mean of the Matchmaker share (count ÷ top officer's count, column from
+  matchmaker.json `count_source`) and the percentile of the aims' rho in the officer atlas
+  (`atlas.anchor_similarity`; the aims vector is reused when the model matches). Pair score
+  = PO fit × section score × (0.5 + 0.5 × section novelty). Only the top `top_pairs` get advice.
+- Refresh: `refresh.snapshot(..., ss_dir=)` stores reviewers per section and the section
+  scores; `roster_changes` reports joined / left / role changes and a changed recommendation.
+
 ## Live results so far (real data; fake LLM for the LLM steps)
 
 - S1: 500 similar → 437 in the FY2023–27 pool → 412 with a section. Top sections: GHD 10%,
@@ -163,6 +202,12 @@ ncbi (top level): email null, api_key_env NCBI_API_KEY (the key is read only fro
   (35 high, 2 medium); 130 grants, 968 papers.
 - S3: 37 summaries; 37 cards (a 74-slide deck); a network of 37 nodes, 69 links and
   6 modules with the aims star. CLI took 46 s; Snakemake ran 152/152 jobs; a rerun does nothing.
+- S4 CLI (37 GHD reviewers, real aims → 3 aims by headings): 8 core, 6 adjacent, 10
+  peripheral, 13 outside; GHD 0.76, 3/3 aims covered; 50 s.
+- S4 full Snakemake (PO mode + study section, `max_officers 4`, 2 sections, 1 meeting):
+  318/318 jobs. 3 officer summaries, 71 reviewers (GCAT + GHD). GCAT 0.80 / GHD 0.77 (good
+  fit), recommended GCAT, overlap PASS. PO fit: Gilchrist 1.00, Chadwick 0.43, Pazin 0.32.
+  Top pair Gilchrist × GCAT 0.64.
 - Not yet run with the real LLM (qwen3.8:27b on Arc). That is the open server item in
   `docs/CHECKLIST.md`.
 
@@ -182,8 +227,9 @@ ncbi (top level): email null, api_key_env NCBI_API_KEY (the key is read only fro
   9. "ANALYST NOTES"/"GRANT DIGESTS" → markdown
 
   Fake embeddings are hash-based; texts that share a `topic:<x>` tag cluster together.
-  Add S4 branches before step 7 ("flashcard"), keyed on distinctive phrases in the new
-  system prompts.
+  S4 branches sit before "reviewer flashcard": "(aims split)", "(member fit)" (class from a
+  `topic:<x>` / `'<x> project N'` tag in the reviewer text: eqtl → adjacent, neuro →
+  peripheral, other → core; else a hash of the name), "(section fit)", "(sweet spot)".
 - Standalone fake server: `python /tmp/claude-0/e2e/fake_ollama.py` (port 11555). Stop it
   with `pkill -f /tmp/claude-0/e2e/fake_ollama.py`.
 - e2e configs:
@@ -192,6 +238,10 @@ ncbi (top level): email null, api_key_env NCBI_API_KEY (the key is read only fro
   - `/tmp/claude-0/e2e/s2smk/config.yaml` for Snakemake. Output:
     `/tmp/claude-0/e2e/s2smk/out/study_section`.
   - Both set `summarize.enabled: false` and `study_section.reviewers.enabled: true`.
+  - `/tmp/claude-0/e2e/s4full/config.yaml` for the full S4 pipeline (Matchmaker + summarize
+    + study section + sweet spot). Output: `/tmp/claude-0/e2e/s4full/out`. Run with
+    `nih-reporter run /tmp/claude-0/e2e/s4full/config.yaml`.
+- Screenshots: the system Python has no Playwright; use Node (`NODE_PATH=$(npm root -g)`).
 - Chromium: the card renderer first tries to download Chromium (blocked here). Each
   render job then falls back to the preinstalled browser, which makes Snakemake slow in
   this sandbox. This is harmless.
@@ -203,7 +253,7 @@ ncbi (top level): email null, api_key_env NCBI_API_KEY (the key is read only fro
 ## Conventions and rules (from the user)
 
 - All software goes in the conda env (`environment.yml`); the env must rebuild cleanly.
-  No new package so far beyond S2's beautifulsoup4 + lxml.
+  No new package so far beyond S2's beautifulsoup4 + lxml (S4 added none).
 - Python 3.11-compatible: no nested same-quote f-strings. Check with
   `ast.parse(src, feature_version=(3,11))`.
 - Never paste secrets in chat. The user's email is never sent to outside services. The
@@ -225,33 +275,11 @@ ncbi (top level): email null, api_key_env NCBI_API_KEY (the key is read only fro
   4. Commit, push and open a PR.
   5. Report, and ask whether to watch the PR.
 
-## Phase S4: what is next (plan §6, decisions S9–S11)
+## What is next
 
-- **P4.1** `fit.py` + `workflow/prompts/member_fit.txt`. Per reviewer:
-  - an embedding similarity of the aims to the reviewer's atlas vector (reuse
-    `build/anchor_similarity.tsv` or `atlas.anchor_similarity`);
-  - an LLM class: core expertise / adjacent (novel but relevant) / peripheral / outside;
-  - the questions the aims address, likely critiques, and what would excite them.
-
-  Blend: `fit.embed_weight` 0.4 + LLM 0.6. Inputs are the aims text and the reviewer
-  summary (`summaries/rv_*.json`).
-- **P4.2** Section fit (`section_fit.txt`):
-  - an aims × member coverage table (an aim is covered when at least 2 members are core or adjacent);
-  - the share of members in the adjacent band, and novelty;
-  - a verdict and recommended section, ready for the PHS Assignment Request Form.
-
-  Outputs: `fit/member_fit.csv`, `fit/section_fit.md`.
-- **P4.3** `sweetspot.py` + `nih-reporter sweetspot --po-run results_mm --ss-run results_mm/study_section`:
-  - a PO × section matrix, plus a fit-vs-novelty scatter in `sweet_spot.html`;
-  - the top 3 pairs, with framing advice from the LLM.
-
-  PO fit comes from the PO run: `matchmaker/program_officers.tsv`, `program_officers_all.tsv`,
-  `similar_projects.tsv`, `selection.md`, `summaries/po_*.json` (gaps), and `cards/po_*.json`.
-- **P4.4** Refresh: rosters change each cycle, so the refresh diff should report members
-  who joined or left (`refresh.snapshot` / `diff`).
-- **P4.5** README, CHECKLIST, config comments, policy note. The report must say that an
-  LLM fit judgment is advice, not a score prediction.
-- Open design points to settle when starting S4:
-  - how to split the aims into individual aims for the coverage table (LLM, or a heading heuristic);
-  - whether the member fit runs inside Snakemake per rvid (like `ss_summary`) or as one job;
-  - how PO fit is scored from the PO run's outputs.
+- Run S1–S4 on Arc with qwen3.8:27b (`docs/CHECKLIST.md`, server steps). Things to read
+  closely there: whether the member-fit classes look sensible on real summaries, whether the
+  LLM aims split is needed for aims pages without "Aim N" headings, and the section-fit text.
+- The weights (`fit.embed_weight`, `SECTION_WEIGHTS`, `CLASS_SCORE`) are first guesses;
+  tune them after a real run.
+- SEP rosters remain out of scope (no standing roster or CSR page).

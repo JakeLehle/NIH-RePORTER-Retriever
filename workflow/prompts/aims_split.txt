@@ -1,0 +1,11 @@
+=== SYSTEM ===
+You split an NIH Specific Aims page into its individual aims (aims split). Keep the applicant's own numbering and wording. Use only the text provided. Reply with a single JSON object and nothing else.
+=== USER ===
+Split this Specific Aims page into its aims.
+
+SPECIFIC AIMS PAGE:
+{{AIMS_TEXT}}
+
+Reply with JSON:
+{"aims": [{"id": "Aim 1", "title": "the aim's heading or first sentence", "summary": "one or two sentences: what the aim asks and how"}]}
+If the page has no numbered aims, return its main objectives as "Aim 1", "Aim 2", ... (at most 5).

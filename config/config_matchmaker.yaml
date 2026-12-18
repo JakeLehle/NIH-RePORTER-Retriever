@@ -82,6 +82,17 @@ study_section:
     path: null                # null = <study_section>/atlas (one per run; never mixed with officers)
     anchor: true              # show your aims as a node linked to the most similar reviewers
     anchor_top_k: 5
+  fit:                        # S4: how the aims fit each reviewer and section (local LLM + embeddings)
+    enabled: null             # null = same as the reviewer steps
+    embed_weight: 0.4         # member fit = 0.4 x embedding percentile + 0.6 x LLM class
+    prompt: workflow/prompts/member_fit.txt
+    section_prompt: workflow/prompts/section_fit.txt
+    aims_prompt: workflow/prompts/aims_split.txt   # used only when the aims have no "Aim 1/2/..." headings
+  sweet_spot:                 # PO x section report (needs Matchmaker POs with summaries; nih-reporter sweetspot)
+    enabled: true
+    top_pairs: 3              # pairs that get framing advice
+    po_top: 10                # officers (by PO fit) in the matrix
+    prompt: workflow/prompts/sweet_spot.txt
 
 # Filters applied to EVERY search.
 filters:

@@ -43,8 +43,10 @@ Ollama models, and images from a local image model.
    (`study_section/sections/section_ranking.md`), then pulls the rosters of the top sections
    and each reviewer's grants and recent papers (`study_section/members/members.md`),
    summarises each reviewer, makes reviewer flashcards (`study_section/cards/deck.pptx`)
-   and a reviewer network with your aims as a node (`study_section/atlas/network.html`).
-   See [Study sections](#study-sections).
+   and a reviewer network with your aims as a node (`study_section/atlas/network.html`),
+   judges how well the aims fit each reviewer and each section
+   (`study_section/fit/section_fit.md`), and crosses that with the PO results in a
+   sweet-spot report (`study_section/sweet_spot.html`). See [Study sections](#study-sections).
 
 Use the summaries and cards to sharpen your aims and decide whom to contact.
 
@@ -60,7 +62,7 @@ text search for its name, rolled up into one combined portfolio).
 | 3b. Illustrations (optional) | card → image prompt (LLM) → SDXL image on the card front | A CUDA GPU; image packages in the conda env |
 | 4. Officer atlas | summaries → embeddings → Spearman network → named modules → `atlas/network.html` | An Ollama embedding model (`nomic-embed-text`) |
 | Refresh | re-pull everything, re-run only what changed → `refresh_report.md` | Scheduling: SLURM (`workflow/slurm/refresh.sbatch`) or cron/systemd |
-| Study sections (optional) | aims → similar funded grants → overlap screen (LLM) → ranked study sections → rosters → reviewers' grants + papers → reviewer summaries, cards and network → `study_section/` | `reporter.nih.gov`, `api.reporter.nih.gov`, `grants.nih.gov`, `public.era.nih.gov`, `eutils.ncbi.nlm.nih.gov`; Ollama + `nomic-embed-text` for the overlap screen and the reviewer steps |
+| Study sections (optional) | aims → similar funded grants → overlap screen (LLM) → ranked study sections → rosters → reviewers' grants + papers → reviewer summaries, cards and network → reviewer and section fit → PO × section sweet spot → `study_section/` | `reporter.nih.gov`, `api.reporter.nih.gov`, `grants.nih.gov`, `public.era.nih.gov`, `eutils.ncbi.nlm.nih.gov`; Ollama + `nomic-embed-text` for the overlap screen and the reviewer steps |
 
 ## Install
 
@@ -600,6 +602,8 @@ nih-reporter studysection config/specific_aims.pdf -c config/config_matchmaker.y
 nih-reporter ss aims.docx --activity-code R01 --no-overlap      # alias; R01s only; no LLM
 nih-reporter ss aims.docx --sections-only                        # stop after the ranking (no rosters)
 nih-reporter ss aims.docx --members-only                         # stop after reviewers' grants + papers (no LLM)
+nih-reporter ss aims.docx --no-fit                               # reviewer cards + network, no fit step
+nih-reporter sweetspot -c config/config_matchmaker.yaml          # PO run x study-section run
 nih-reporter run config/config_matchmaker.yaml --target study_section   # inside a pipeline run
 ```
 
@@ -683,6 +687,49 @@ What it does:
    The reviewer steps need Ollama. They run when `study_section.reviewers.enabled` is true,
    or when it is left `null` and `summarize.enabled` is true; `--members-only` skips them.
    `reviewers.cards: false` / `reviewers.atlas: false` turn off the cards or the network.
+9. **Fit** (`fit/section_fit.md`, `fit/member_fit.csv`). The aims page is split into its
+   aims (from "Aim 1 / Specific Aim 2…" headings, else by the LLM). For each reviewer the
+   LLM reads their summary next to your aims and gives a class:
+   - **core** (squarely their own work),
+   - **adjacent** (they have the expertise to judge it, but the question, system or method
+     is new to them: the reviewer you want),
+   - **peripheral** or **outside**,
+
+   plus a level per aim, the questions of theirs the aims speak to, likely critiques and
+   what would excite them. Member fit = 0.4 × embedding percentile (Spearman of the aims to
+   the reviewer in the network) + 0.6 × class score (core 1, adjacent 0.8, peripheral 0.35,
+   outside 0); `fit.embed_weight` sets the 0.4. Novelty = the LLM's "new to them" blended
+   with how far the closest of their own grants or papers is from the aims. Per section:
+   - aims covered (an aim is covered when at least two members are core or adjacent to it;
+     an application gets about three assigned reviewers),
+   - mean fit of the three best-fitting members,
+   - share of members in the adjacent band,
+   - section score = 0.4 × aims covered + 0.35 × top-3 fit + 0.25 × adjacent share.
+
+   The LLM adds a verdict, risks, the expertise the review needs and a draft paragraph for
+   the PHS Assignment Request Form (no reviewer names). The highest score is the
+   recommended section. This is a reading of published expertise, not a prediction of
+   scores or assignments.
+10. **Sweet spot** (`sweet_spot.html`, `.md`, `.json`; needs a PO-mode run with summaries).
+    PO fit = mean of the officer's Matchmaker share (matched grants ÷ the top officer's) and
+    the embedding percentile of the aims against their portfolio in the officer atlas.
+    Pair score = PO fit × section score × (0.5 + 0.5 × section novelty), shown as a
+    PO × section matrix next to a fit-vs-novelty scatter of the reviewers (the shaded
+    corner is "relevant and new to them"). The top `sweet_spot.top_pairs` (3) pairs get
+    framing advice from the LLM:
+    - which aim to lead with,
+    - terms that connect to both the portfolio and the section,
+    - novelty to emphasise,
+    - critiques to pre-empt,
+    - the gap in the officer's portfolio the aims fill.
+
+    It runs inside a pipeline run that has both Matchmaker POs and `study_section`
+    enabled, or afterwards with `nih-reporter sweetspot -c CONFIG [--po-run DIR]
+    [--ss-run DIR] [--no-llm]`.
+
+   A refresh (`nih-reporter refresh`) also reports who joined or left each section's
+   roster, role changes (temporary → standing), and changes in the recommended section.
+   Rosters are re-read once their cache (`roster.cache_days`, 30) has expired.
 
 **Rosters are public, and they are used here only to understand the reviewers' science.**
 NIH policy forbids applicants from contacting study-section members about an application,
@@ -699,13 +746,14 @@ Outputs (`<output_dir>/study_section/`): `similar/similar_grants.json` (all 500,
 `rosters/<SECTION>.json` + `members.json` + `rosters.md`,
 `members/<rv_key>/member.json` + `pubs.json`, `members/members.md` + `members.tsv` +
 `unresolved.csv`, `grants/rv_<name>.json`, `summaries/rv_<name>.json` + `.md`,
-`cards/rv_<name>*` + `deck.pptx` / `deck.pdf`, and `atlas/network.html` +
-`atlas/build/*.tsv`. Pages, rosters and reviewers are cached
+`cards/rv_<name>*` + `deck.pptx` / `deck.pdf`, `atlas/network.html` +
+`atlas/build/*.tsv`, `fit/aims.json` + `fit/members/rv_<name>.json` + `member_fit.csv` /
+`.json` + `section_fit.md` / `.json`, and `sweet_spot.html` / `.md` / `.json`. Pages, rosters and reviewers are cached
 for 30 days (`roster.cache_days`, `members.cache_days`); a reviewer is redone sooner when
 their override or the year settings change.
 
-Settings are in the `study_section:` block of the config. The "sweet spot" report crossing
-PO fit with study-section fit comes in a later phase (plan: `docs/PLAN_study_section.md`).
+Settings are in the `study_section:` block of the config (plan and design notes:
+`docs/PLAN_study_section.md`, `docs/STATUS_study_section.md`).
 
 Run `nih-reporter doctor` on the node that will run the pipeline: it checks that every web
 service the modes use is reachable (compute nodes are often more locked down than login
@@ -721,7 +769,8 @@ nodes).
 | `nih-reporter refresh CONFIG` | Re-pull everything, re-run what changed, write `refresh_report.md` |
 | `nih-reporter search --po NAME / --po-file F / --opportunity ID / --text T` | One-off retrieval without a config |
 | `nih-reporter matchmaker AIMS(.txt/.docx/.pdf) [--method ...]` | Find officers for your aims; preview the cutoff (`selection.md`) |
-| `nih-reporter studysection AIMS [--activity-code R01] [--no-overlap] [--pin CODE] [--meetings N] [--sections-only \| --members-only]` (alias `ss`) | Overlap screen, ranked study sections, rosters, reviewers' grants + papers, reviewer summaries, cards and network |
+| `nih-reporter studysection AIMS [--activity-code R01] [--no-overlap] [--pin CODE] [--meetings N] [--sections-only \| --members-only] [--no-fit]` (alias `ss`) | Overlap screen, ranked study sections, rosters, reviewers' grants + papers, reviewer summaries, cards and network, reviewer and section fit |
+| `nih-reporter sweetspot -c CONFIG [--po-run DIR] [--ss-run DIR] [--top-pairs N] [--no-llm]` | Program officer × study section matrix, fit-vs-novelty scatter, framing advice |
 | `nih-reporter doctor [--config CONFIG]` | Check that this node reaches every web service (and Ollama models) |
 | `nih-reporter summarize GRANT_FILE --model M` | Summarise one grant file |
 | `nih-reporter cards SUMMARIES [--images/--no-images] [--no-deck]` | Flashcards + deck from summaries |
@@ -777,8 +826,10 @@ workflow/rules/study_section.smk   ss_similar → ss_overlap → ss_sections →
                         → ss_member (per reviewer) → ss_members (if study_section.enabled)
                         → ss_summary → ss_card_content → [ss_card_images] → ss_card_render
                         → ss_card_deck; ss_atlas_add → ss_atlas_build (reviewer steps)
+                        → ss_aims → ss_fit (per reviewer) → ss_section_fit → [ss_sweetspot]
 workflow/prompts/       LLM prompt templates (summaries, flashcard, image prompt, module names, overlap check,
-                        reviewer_synthesis / reviewer_flashcard / reviewer_module_name)
+                        reviewer_synthesis / reviewer_flashcard / reviewer_module_name,
+                        aims_split / member_fit / section_fit / sweet_spot)
 workflow/slurm/         refresh.sbatch: scheduled refresh on a SLURM GPU node
 profiles/server/        Snakemake profile for unattended runs
 docs/                   scheduling.md, CHECKLIST.md, PLAN_cards_atlas.md, PLAN_study_section.md
@@ -798,7 +849,7 @@ nih_reporter/
   atlas.py              officer (or reviewer) atlas: SQLite store, embeddings, similarity, modules,
                         aims anchor node, build
   viewer.py             self-contained network.html (templates/network.html, assets/js/vis-network)
-  refresh.py            refresh snapshots, "what changed" diff and report
+  refresh.py            refresh snapshots, "what changed" diff and report (incl. roster changes)
   similar.py            study-section mode: similar funded grants + their latest competing review
   overlap.py            overlap screen: embeddings + LLM side-by-side, PASS/WARN/STOP
   sections.py           study-section parsing, CSR index, ranking, reports
@@ -806,6 +857,8 @@ nih_reporter/
   members.py            reviewer → RePORTER profile (name + organisation), grants, members report
   pubmed.py             reviewers' recent papers: RePORTER grant links + PubMed (E-utilities)
   reviewers.py          reviewer summaries: grant digests + papers → one synthesis, Markdown
+  fit.py                aims split, reviewer fit (LLM class + embeddings), section fit + recommendation
+  sweetspot.py          PO fit × section fit × novelty: matrix, scatter, framing advice (HTML/Markdown)
   studysection.py       study-section settings and the steps used by the CLI and Snakemake
   doctor.py             host and Ollama checks (nih-reporter doctor)
   cli.py                nih-reporter command

@@ -96,6 +96,42 @@ class FakeOllama(BaseHTTPRequestHandler):
                      "advice": "" if verdict == "none" else "Focus Aim 1 on a new cell type."}
             self._send({"message": {"role": "assistant", "content": json.dumps(reply)}})
             return
+        if "(aims split)" in system.lower():
+            reply = {"aims": [{"id": f"Aim {i}", "title": f"Objective {i}", "summary": "From the LLM."}
+                              for i in (1, 2)]}
+            self._send({"message": {"role": "assistant", "content": json.dumps(reply)}})
+            return
+        if "(member fit)" in system.lower():
+            aim_ids = re.findall(r"^- (Aim \w+):", user, re.M)
+            head = user.split("THE APPLICANT'S AIMS")[0]   # the member's side only
+            m = re.search(r"topic:(\w+)|'(\w+) project \d", head)
+            if m:
+                cls = {"eqtl": "adjacent", "neuro": "peripheral"}.get(m.group(1) or m.group(2), "core")
+            else:
+                name = re.search(r"Study-section member: (.*)", user).group(1)
+                cls = ["core", "adjacent", "peripheral", "outside"][hashlib.sha256(name.encode()).digest()[0] % 4]
+            level = {"outside": "none"}.get(cls, cls)
+            reply = {"class": cls, "confidence": "medium",
+                     "per_aim": [{"aim": a, "level": level, "why": "fake"} for a in aim_ids],
+                     "questions_addressed": ["Which variants matter?"], "likely_critiques": ["Is it powered?",
+                                                                                            "Which cell types?"],
+                     "would_excite": ["New cell types"], "novelty_to_them": "high" if cls == "adjacent" else "low",
+                     "rationale": f"Judged {cls}."}
+            self._send({"message": {"role": "assistant", "content": json.dumps(reply)}})
+            return
+        if "(section fit)" in system.lower():
+            reply = {"verdict": "good fit", "reasons": ["Members cover the aims."], "risks": ["One aim thin."],
+                     "expertise_needed": ["statistical genetics", "functional genomics", "single-cell"],
+                     "assignment_request": "We request this study section because its expertise matches."}
+            self._send({"message": {"role": "assistant", "content": json.dumps(reply)}})
+            return
+        if "(sweet spot)" in system.lower():
+            reply = {"why_this_pair": "The portfolio lacks this and the section can judge it.",
+                     "lead_aim": "Lead with Aim 1.", "terms_to_use": ["regulatory variation", "eQTL"],
+                     "novelty_to_emphasize": ["new tissue"], "critiques_to_preempt": ["power: add a calculation"],
+                     "po_angle": "Fills the single-cell gap.", "risks": ["Broad scope"]}
+            self._send({"message": {"role": "assistant", "content": json.dumps(reply)}})
+            return
         if "reviewer flashcard" in system.lower():
             content = {
                 "focus": "Statistical genetics of gene regulation in human tissues.",

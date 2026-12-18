@@ -5,6 +5,8 @@ S2: rosters of the selected sections -> members matched to RePORTER profiles -> 
     grants and recent papers.
 S3: reviewer summaries (local LLM) -> reviewer flashcards + deck -> reviewer network with
     your aims as a node.
+S4: aims split -> fit per reviewer (LLM + embeddings) -> section fit and recommendation;
+    the sweet-spot report (sweetspot.py) crosses it with a PO-mode run.
 Used by ``nih-reporter studysection`` and by the Snakemake rules in
 ``workflow/rules/study_section.smk``. Outputs go to ``<output_dir>/study_section/``:
 
@@ -17,6 +19,8 @@ Used by ``nih-reporter studysection`` and by the Snakemake rules in
   summaries/<rv_key>.json, .md                   (needs Ollama)
   cards/<rv_key>.json, _front.png, _back.png, .pdf; cards/deck.pptx, deck.pdf
   atlas/network.html, atlas/build/*.tsv          (reviewer network; atlas.path to share one)
+  fit/aims.json, fit/members/<rv_key>.json, fit/member_fit.csv|json, fit/section_fit.json|md
+  sweet_spot.md|html|json                        (with a PO-mode run: nih-reporter sweetspot)
 """
 
 from __future__ import annotations
@@ -50,6 +54,9 @@ DEFAULTS: dict[str, Any] = {
                   "prompt": "workflow/prompts/reviewer_synthesis.txt",
                   "card_prompt": "workflow/prompts/reviewer_flashcard.txt"},
     "atlas": {"path": None, "anchor": True, "anchor_top_k": 5},
+    "fit": {"enabled": None, "embed_weight": 0.4, "prompt": "workflow/prompts/member_fit.txt",
+            "section_prompt": "workflow/prompts/section_fit.txt", "aims_prompt": "workflow/prompts/aims_split.txt"},
+    "sweet_spot": {"enabled": True, "top_pairs": 3, "po_top": 10, "prompt": "workflow/prompts/sweet_spot.txt"},
 }
 
 
@@ -98,6 +105,75 @@ def reviewers_enabled(cfg: dict[str, Any] | None) -> bool:
     if v is None:
         v = (cfg.get("summarize") or {}).get("enabled", True)
     return bool(v)
+
+
+def fit_enabled(cfg: dict[str, Any] | None) -> bool:
+    """S4 fit needs the reviewer summaries: study_section.fit.enabled, else follows the reviewer steps."""
+    v = settings(cfg)["fit"].get("enabled")
+    return reviewers_enabled(cfg) if v is None else bool(v) and reviewers_enabled(cfg)
+
+
+def fit_sections(out: Path) -> list[dict[str, Any]]:
+    """The sections whose rosters were read: key, name, scope text."""
+    out = Path(out)
+    roster = load_json(out / "rosters" / "members.json")
+    res = []
+    for sec in roster.get("sections") or []:
+        key = sec["key"]
+        f = out / "rosters" / f"{key}.json"
+        d = load_json(f) if f.exists() else {}
+        sc = d.get("scope") or {}
+        if isinstance(sc, dict):
+            parts = [sc.get("summary") or ""] + [str(t) for t in (sc.get("topics") or [])[:12]]
+            sc = " ".join(p for p in parts if p)
+        res.append({"key": key, "name": d.get("name") or sec.get("name"), "scope": str(sc)[:2000]})
+    return res
+
+
+def run_aims(text: str, out: Path, cfg: dict[str, Any], client=None) -> dict[str, Any]:
+    from .fit import split_aims
+
+    ss = settings(cfg)
+    model = atlas_settings(cfg, out)["embed_model"] if ss["reviewers"].get("atlas", True) else None
+    return split_aims(text, client, ss["fit"], out_json=out / "fit" / "aims.json", embed_model=model)
+
+
+def run_member_fit(key: str, out: Path, cfg: dict[str, Any], client=None) -> dict[str, Any]:
+    from .fit import member_fit
+
+    ss = settings(cfg)
+    atlas = atlas_settings(cfg, out)["path"] if ss["reviewers"].get("atlas", True) else None
+    return member_fit(load_json(out / "fit" / "aims.json"), out / "summaries" / f"{key}.json", client,
+                      ss["fit"], out_json=out / "fit" / "members" / f"{key}.json", atlas_path=atlas,
+                      cache_dir=out / "fit" / "cache")
+
+
+def run_section_fit(out: Path, cfg: dict[str, Any], client=None) -> dict[str, Any]:
+    from .fit import section_fit
+
+    ss = settings(cfg)
+    keys = [m["key"] for m in load_json(out / "rosters" / "members.json")["members"]]
+    fits = [load_json(out / "fit" / "members" / f"{k}.json") for k in keys]
+    ov, sim = out / "overlap" / "overlap.json", out / "similar" / "similar_grants.json"
+    # an overlap result from an earlier run (this one skipped the screen) is not reported
+    fresh = ov.exists() and (not sim.exists() or ov.stat().st_mtime >= sim.stat().st_mtime)
+    return section_fit(load_json(out / "fit" / "aims.json"), fits, fit_sections(out), client, ss["fit"],
+                       out_dir=out / "fit", overlap=load_json(ov) if fresh else None,
+                       cache_dir=out / "fit" / "cache")
+
+
+def run_fit(roster: dict[str, Any], out: Path, cfg: dict[str, Any], client, aims_text: str) -> dict[str, Any]:
+    """S4 for every member: aims split, member fit, section fit."""
+    run_aims(aims_text, out, cfg, client)
+    for m in roster["members"]:
+        run_member_fit(m["key"], out, cfg, client)
+    res = run_section_fit(out, cfg, client)
+    return {"recommended": res["recommended"], "aims": len(res["aims"]), "aims_method": res["aims_method"],
+            "sections": [{k: m[k] for k in ("section", "score", "coverage_share", "top3_fit", "sweet_share",
+                                            "novelty")} | {"verdict": m["verdict"].get("verdict")}
+                         for m in res["sections"]],
+            "classes": {c: sum(f["class"] == c for f in res["members"])
+                        for c in ("core", "adjacent", "peripheral", "outside", "unknown")}}
 
 
 def card_settings(cfg: dict[str, Any] | None) -> dict[str, Any]:
@@ -242,7 +318,8 @@ def members_report(roster_json: str | Path, out: Path) -> dict[str, Any]:
 
 
 def run(text: str, cfg: dict[str, Any], out: Path | None = None, overlap: bool = True, members: bool = True,
-        client=None, api_client=None, llm=None, session=None, eutils=None, reviewers: bool = False) -> dict[str, Any]:
+        client=None, api_client=None, llm=None, session=None, eutils=None, reviewers: bool = False,
+        fit: bool = False) -> dict[str, Any]:
     """Run phases S1 (with ``members``, S2; with ``reviewers`` too, S3) end to end. Raises
     OverlapStop when the overlap gate says STOP (after writing the overlap report)."""
     ss = settings(cfg)
@@ -271,6 +348,8 @@ def run(text: str, cfg: dict[str, Any], out: Path | None = None, overlap: bool =
                 from .llm import OllamaClient
                 llm = OllamaClient.from_config((cfg.get("summarize") or {}).get("ollama") or {})
             result["reviewers"] = run_reviewers(roster, ss, out, cfg, llm, aims_text=text)
+            if fit:
+                result["fit"] = run_fit(roster, out, cfg, llm, text)
     return result
 
 
