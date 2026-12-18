@@ -4,6 +4,8 @@ Status: **approved 2026-12-18** (all recommendations accepted; S1–S12 locked).
 phases; one PR per phase; the user tests each on the server before the next is tuned.
 
 > **Resume protocol (read first after any context compression).**
+> 0. Read `docs/STATUS_study_section.md` first: what S1–S3 built, module/function map,
+>    output layout, test/e2e setup, conventions, and the S4 starting points.
 > 1. Read this file top to bottom; the "Progress log" at the end says where work stopped.
 > 2. `git log --oneline -5` and `git status` on branch `claude/nih-grants-portfolio-scraper-qa9bku`.
 > 3. Run the tests (`source /tmp/claude-0/venv/bin/activate && python -m pytest -q`).
