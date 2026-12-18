@@ -41,8 +41,10 @@ Ollama models, and images from a local image model.
 7. **Study-section mode** takes the same aims, checks them for overlap with similar funded
    grants, ranks the study sections that reviewed those grants
    (`study_section/sections/section_ranking.md`), then pulls the rosters of the top sections
-   and each reviewer's grants and recent papers (`study_section/members/members.md`). See
-   [Study sections](#study-sections).
+   and each reviewer's grants and recent papers (`study_section/members/members.md`),
+   summarises each reviewer, makes reviewer flashcards (`study_section/cards/deck.pptx`)
+   and a reviewer network with your aims as a node (`study_section/atlas/network.html`).
+   See [Study sections](#study-sections).
 
 Use the summaries and cards to sharpen your aims and decide whom to contact.
 
@@ -58,7 +60,7 @@ text search for its name, rolled up into one combined portfolio).
 | 3b. Illustrations (optional) | card → image prompt (LLM) → SDXL image on the card front | A CUDA GPU; image packages in the conda env |
 | 4. Officer atlas | summaries → embeddings → Spearman network → named modules → `atlas/network.html` | An Ollama embedding model (`nomic-embed-text`) |
 | Refresh | re-pull everything, re-run only what changed → `refresh_report.md` | Scheduling: SLURM (`workflow/slurm/refresh.sbatch`) or cron/systemd |
-| Study sections (optional) | aims → similar funded grants → overlap screen (LLM) → ranked study sections → rosters → reviewers' grants + papers → `study_section/` | `reporter.nih.gov`, `api.reporter.nih.gov`, `grants.nih.gov`, `public.era.nih.gov`, `eutils.ncbi.nlm.nih.gov`; Ollama + `nomic-embed-text` for the overlap screen |
+| Study sections (optional) | aims → similar funded grants → overlap screen (LLM) → ranked study sections → rosters → reviewers' grants + papers → reviewer summaries, cards and network → `study_section/` | `reporter.nih.gov`, `api.reporter.nih.gov`, `grants.nih.gov`, `public.era.nih.gov`, `eutils.ncbi.nlm.nih.gov`; Ollama + `nomic-embed-text` for the overlap screen and the reviewer steps |
 
 ## Install
 
@@ -597,6 +599,7 @@ study section will review it?", and first checks that the aims don't duplicate f
 nih-reporter studysection config/specific_aims.pdf -c config/config_matchmaker.yaml
 nih-reporter ss aims.docx --activity-code R01 --no-overlap      # alias; R01s only; no LLM
 nih-reporter ss aims.docx --sections-only                        # stop after the ranking (no rosters)
+nih-reporter ss aims.docx --members-only                         # stop after reviewers' grants + papers (no LLM)
 nih-reporter run config/config_matchmaker.yaml --target study_section   # inside a pipeline run
 ```
 
@@ -651,6 +654,35 @@ What it does:
        overrides: {"SMITH, JANE": 12345678, "DOE, JOHN": null}   # profile id, or null to leave out
    ```
    Candidates (profile id, latest organisation, score) are listed in `unresolved.csv`.
+6. **Reviewer summaries** (`summaries/rv_<name>.md` and `.json`; local LLM). Each grant
+   is digested with the same prompt as an officer's grants (cached, so a grant shared with
+   an officer run is digested once). The digests and the reviewer's papers (title +
+   abstract, newest first, shortened evenly to fit `reviewers.max_paper_chars`, 18,000
+   characters; middle-author papers are dropped first if they still don't fit) go into one
+   synthesis: expertise, methods and model systems, recent directions, what their funding
+   covers, the questions they care about, gaps in their own work, and what they are likely
+   to ask. Grant IDs and PMIDs it cites are checked against the reviewer's material; any
+   others are flagged. People with no grants and no papers get a short note, no LLM call.
+7. **Reviewer flashcards** (`cards/rv_<name>_front.png`, `_back.png`, `.pdf`, and
+   `cards/deck.pptx` / `deck.pdf`, ordered by section then last name). Teal cards. Front,
+   from the data: institution and role on the section (standing until year / temporary),
+   NIH grants, papers in the last years, how many as first or senior author, papers by year,
+   grant types, and their recent first/senior-author papers. Back, from the LLM: the
+   questions their work asks, methods & models, expertise, recent directions, gaps in their
+   work, and what they are likely to ask. Illustrations are added when `cards.image` is on.
+8. **Reviewer network** (`atlas/network.html`, tables in `atlas/build/`). The officer
+   atlas, applied to reviewers: each reviewer is embedded from their grant digests, their
+   papers (title + abstract) and their summary; Spearman similarity links each reviewer to
+   their closest colleagues, and the LLM names the modules. Your aims are embedded with
+   the same model and drawn as a star linked to the `atlas.anchor_top_k` (5) most similar
+   reviewers; click the star for the full ranking (`build/anchor_similarity.tsv`). Nodes
+   can be coloured by module or by study section. The store is kept per run
+   (`study_section/atlas/`) and never mixed with officers; set `study_section.atlas.path`
+   to collect reviewers from several runs in one network.
+
+   The reviewer steps need Ollama. They run when `study_section.reviewers.enabled` is true,
+   or when it is left `null` and `summarize.enabled` is true; `--members-only` skips them.
+   `reviewers.cards: false` / `reviewers.atlas: false` turn off the cards or the network.
 
 **Rosters are public, and they are used here only to understand the reviewers' science.**
 NIH policy forbids applicants from contacting study-section members about an application,
@@ -666,13 +698,14 @@ Outputs (`<output_dir>/study_section/`): `similar/similar_grants.json` (all 500,
 `sections/sections.json`, `section_ranking.md`, `section_ranking.csv`,
 `rosters/<SECTION>.json` + `members.json` + `rosters.md`,
 `members/<rv_key>/member.json` + `pubs.json`, `members/members.md` + `members.tsv` +
-`unresolved.csv`, and `grants/rv_<name>.json`. Pages, rosters and reviewers are cached
+`unresolved.csv`, `grants/rv_<name>.json`, `summaries/rv_<name>.json` + `.md`,
+`cards/rv_<name>*` + `deck.pptx` / `deck.pdf`, and `atlas/network.html` +
+`atlas/build/*.tsv`. Pages, rosters and reviewers are cached
 for 30 days (`roster.cache_days`, `members.cache_days`); a reviewer is redone sooner when
 their override or the year settings change.
 
-Settings are in the `study_section:` block of the config. Reviewer summaries, cards and a
-reviewer network, and the "sweet spot" report crossing PO fit with study-section fit,
-come in later phases (plan: `docs/PLAN_study_section.md`).
+Settings are in the `study_section:` block of the config. The "sweet spot" report crossing
+PO fit with study-section fit comes in a later phase (plan: `docs/PLAN_study_section.md`).
 
 Run `nih-reporter doctor` on the node that will run the pipeline: it checks that every web
 service the modes use is reachable (compute nodes are often more locked down than login
@@ -688,7 +721,7 @@ nodes).
 | `nih-reporter refresh CONFIG` | Re-pull everything, re-run what changed, write `refresh_report.md` |
 | `nih-reporter search --po NAME / --po-file F / --opportunity ID / --text T` | One-off retrieval without a config |
 | `nih-reporter matchmaker AIMS(.txt/.docx/.pdf) [--method ...]` | Find officers for your aims; preview the cutoff (`selection.md`) |
-| `nih-reporter studysection AIMS [--activity-code R01] [--no-overlap] [--pin CODE] [--meetings N] [--sections-only]` (alias `ss`) | Overlap screen, ranked study sections, rosters, reviewers' grants + papers |
+| `nih-reporter studysection AIMS [--activity-code R01] [--no-overlap] [--pin CODE] [--meetings N] [--sections-only \| --members-only]` (alias `ss`) | Overlap screen, ranked study sections, rosters, reviewers' grants + papers, reviewer summaries, cards and network |
 | `nih-reporter doctor [--config CONFIG]` | Check that this node reaches every web service (and Ollama models) |
 | `nih-reporter summarize GRANT_FILE --model M` | Summarise one grant file |
 | `nih-reporter cards SUMMARIES [--images/--no-images] [--no-deck]` | Flashcards + deck from summaries |
@@ -742,7 +775,10 @@ workflow/Snakefile      [matchmaker checkpoint] → query_spec → fetch_query �
                         (+ flatten_query, build_database, reports)
 workflow/rules/study_section.smk   ss_similar → ss_overlap → ss_sections → [ss_rosters checkpoint]
                         → ss_member (per reviewer) → ss_members (if study_section.enabled)
-workflow/prompts/       LLM prompt templates (summaries, flashcard, image prompt, module names, overlap check)
+                        → ss_summary → ss_card_content → [ss_card_images] → ss_card_render
+                        → ss_card_deck; ss_atlas_add → ss_atlas_build (reviewer steps)
+workflow/prompts/       LLM prompt templates (summaries, flashcard, image prompt, module names, overlap check,
+                        reviewer_synthesis / reviewer_flashcard / reviewer_module_name)
 workflow/slurm/         refresh.sbatch: scheduled refresh on a SLURM GPU node
 profiles/server/        Snakemake profile for unattended runs
 docs/                   scheduling.md, CHECKLIST.md, PLAN_cards_atlas.md, PLAN_study_section.md
@@ -759,7 +795,8 @@ nih_reporter/
   cards.py              flashcard content, SVG charts, HTML template, PNG/PDF rendering, deck
   illustrate.py         card illustrations: LLM image prompts, SDXL via diffusers, cache, manifest
   browser.py            headless Chromium inside the conda env (install on demand, checks)
-  atlas.py              officer atlas: SQLite store, embeddings, similarity, modules, build
+  atlas.py              officer (or reviewer) atlas: SQLite store, embeddings, similarity, modules,
+                        aims anchor node, build
   viewer.py             self-contained network.html (templates/network.html, assets/js/vis-network)
   refresh.py            refresh snapshots, "what changed" diff and report
   similar.py            study-section mode: similar funded grants + their latest competing review
@@ -768,6 +805,7 @@ nih_reporter/
   rosters.py            CSR section pages + eRA standing/meeting rosters → merged members
   members.py            reviewer → RePORTER profile (name + organisation), grants, members report
   pubmed.py             reviewers' recent papers: RePORTER grant links + PubMed (E-utilities)
+  reviewers.py          reviewer summaries: grant digests + papers → one synthesis, Markdown
   studysection.py       study-section settings and the steps used by the CLI and Snakemake
   doctor.py             host and Ollama checks (nih-reporter doctor)
   cli.py                nih-reporter command

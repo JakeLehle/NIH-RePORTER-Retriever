@@ -6,6 +6,10 @@
 #        -> ss_rosters  (checkpoint: rosters of the selected sections -> members.json)
 #        -> ss_member   (one job per member: RePORTER profile, grants, PubMed papers)
 #        -> ss_members  (members.md / members.tsv / unresolved.csv)
+#   S3 (study_section.reviewers; needs Ollama):
+#        -> ss_summary      (one per member: grants + papers -> reviewer summary)
+#        -> ss_card_content -> ss_card_render -> ss_card_deck   (reviewer flashcards)
+#        -> ss_atlas_add    -> ss_atlas_build                   (reviewer network + your aims)
 #
 # Run only this part:  nih-reporter run CONFIG --target study_section
 # (or: snakemake -s workflow/Snakefile --configfile CONFIG study_section)
@@ -19,10 +23,29 @@ SS_OVERLAP = bool(SS["overlap"].get("enabled", True))
 SS_SECTIONS = SS_DIR / "sections" / "section_ranking.md"
 SS_ROSTERS = bool(SS["roster"].get("enabled", True))
 SS_MEMBERS_REPORT = SS_DIR / "members" / "members.md"
+SS_REVIEWERS = SS_ROSTERS and ss_mod.reviewers_enabled(config)
+SS_RV = SS["reviewers"]
+SS_CARDS = SS_REVIEWERS and bool(SS_RV.get("cards", True))
+SS_ATLAS = SS_REVIEWERS and bool(SS_RV.get("atlas", True))
+SS_CARD_CFG = ss_mod.card_settings(config)
+SS_ATLAS_CFG = ss_mod.atlas_settings(config, SS_DIR)
+SS_IMAGES = SS_CARDS and illustrate.enabled(SS_CARD_CFG.get("image"))
+SS_IMAGE_MANIFEST = SS_DIR / "cards" / "images" / "manifest.json"
+SS_DECK = SS_DIR / "cards" / "deck.pdf"
+SS_ATLAS_BUILD = SS_DIR / "atlas_added" / "build.json"
 
 
 def ss_targets(wildcards=None):
-    return [SS_MEMBERS_REPORT] if SS_ROSTERS else [SS_SECTIONS]
+    if not SS_ROSTERS:
+        return [SS_SECTIONS]
+    t = [SS_MEMBERS_REPORT]
+    if SS_REVIEWERS:
+        t.append(SS_DIR / "summaries" / "reviewers.done")
+    if SS_CARDS:
+        t.append(SS_DECK)
+    if SS_ATLAS:
+        t.append(SS_ATLAS_BUILD)
+    return t
 
 
 def ss_member_keys():
@@ -161,5 +184,185 @@ rule ss_members:
         h = log_to(log[0])
         try:
             ss_mod.members_report(input.roster, SS_DIR)
+        finally:
+            release(h)
+
+
+# ------------------------------------------------------------------ S3: reviewers (Ollama)
+
+rule ss_summary:
+    input:
+        record=SS_DIR / "members" / "{rvid}" / "member.json",
+        pubs=SS_DIR / "members" / "{rvid}" / "pubs.json",
+        grants=SS_DIR / "grants" / "{rvid}.json",
+    output:
+        json=SS_DIR / "summaries" / "{rvid}.json",
+        md=SS_DIR / "summaries" / "{rvid}.md",
+    params:
+        cfg=lambda wc: summarize_content_cfg() + json.dumps(
+            {k: SS_RV.get(k) for k in ("prompt", "max_paper_chars")}, sort_keys=True),
+    log:
+        OUT / "logs" / "study_section" / "summaries" / "{rvid}.log",
+    resources:
+        ollama=1,
+    run:
+        h = log_to(log[0])
+        try:
+            client = OllamaClient.from_config(SUMMARIZE_CFG.get("ollama") or {})
+            ss_mod.run_reviewer_summary(wildcards.rvid, SS, SS_DIR, config, client)
+        finally:
+            release(h)
+
+
+rule ss_summaries:
+    input:
+        lambda wc: expand(SS_DIR / "summaries" / "{rvid}.json", rvid=ss_member_keys()),
+    output:
+        touch(SS_DIR / "summaries" / "reviewers.done"),
+
+
+rule ss_card_content:
+    input:
+        summary=SS_DIR / "summaries" / "{rvid}.json",
+    output:
+        SS_DIR / "cards" / "{rvid}.json",
+    params:
+        cfg=lambda wc: summarize_content_cfg() + json.dumps(SS_CARD_CFG.get("reviewer_prompt") or ""),
+    log:
+        OUT / "logs" / "study_section" / "cards" / "{rvid}.log",
+    resources:
+        ollama=1,
+    run:
+        h = log_to(log[0])
+        try:
+            client = OllamaClient.from_config(SUMMARIZE_CFG.get("ollama") or {})
+            ss_mod.run_reviewer_card(wildcards.rvid, SS_DIR, config, client)
+        finally:
+            release(h)
+
+
+rule ss_card_images:
+    input:
+        lambda wc: [SS_DIR / "cards" / f"{k}.json" for k in ss_member_keys()],
+    output:
+        SS_IMAGE_MANIFEST,
+    params:
+        cfg=json.dumps(SS_CARD_CFG.get("image"), sort_keys=True),
+    log:
+        OUT / "logs" / "study_section" / "cards" / "images.log",
+    resources:
+        ollama=1,
+        gpu=1,
+    run:
+        h = log_to(log[0])
+        try:
+            client = OllamaClient.from_config(SUMMARIZE_CFG.get("ollama") or {})
+            illustrate.illustrate_safely(list(input), SS_DIR / "cards", SS_CARD_CFG.get("image"), client)
+        finally:
+            release(h)
+
+
+def ss_render_inputs(wildcards):
+    d = {"card": SS_DIR / "cards" / f"{wildcards.rvid}.json"}
+    if SS_IMAGES:
+        d["images"] = SS_IMAGE_MANIFEST
+    return d
+
+
+rule ss_card_render:
+    input:
+        unpack(ss_render_inputs),
+    output:
+        SS_DIR / "cards" / "{rvid}_front.png",
+        SS_DIR / "cards" / "{rvid}_back.png",
+        SS_DIR / "cards" / "{rvid}.pdf",
+    run:
+        card = pipeline.read_json(input.card)
+        if SS_IMAGES:
+            card = illustrate.merge_illustration(card, pipeline.read_json(input.images), SS_DIR / "cards")
+        cards.render_cards([(card, SS_DIR / "cards" / wildcards.rvid)], CARD_SIZE)
+
+
+def ss_card_files(keys):
+    return [SS_DIR / "cards" / f"{k}{suffix}" for k in keys for suffix in ("_front.png", "_back.png", ".pdf")]
+
+
+rule ss_card_deck:
+    input:
+        lambda wc: [SS_DIR / "cards" / f"{k}.json" for k in ss_member_keys()] + ss_card_files(ss_member_keys()),
+    output:
+        SS_DIR / "cards" / "deck.pptx",
+        SS_DECK,
+    run:
+        items = []
+        for k in ss_member_keys():
+            stem = SS_DIR / "cards" / k
+            items.append((pipeline.read_json(f"{stem}.json"),
+                          {"front": Path(f"{stem}_front.png"), "back": Path(f"{stem}_back.png"),
+                           "pdf": Path(f"{stem}.pdf")}))
+        cards.build_deck(items, output[0], output[1])
+
+
+# Reviewer network: one store per study-section run (study_section.atlas.path to share one),
+# never mixed with the officer atlas. The aims text is embedded as a fixed "Your aims" node.
+def ss_atlas_add_inputs(wildcards):
+    d = {"summary": SS_DIR / "summaries" / f"{wildcards.rvid}.json",
+         "grant": SS_DIR / "grants" / f"{wildcards.rvid}.json",
+         "pubs": SS_DIR / "members" / wildcards.rvid / "pubs.json"}
+    if SS_CARDS:
+        d["card"] = SS_DIR / "cards" / f"{wildcards.rvid}.json"
+    if SS_IMAGES:
+        d["images"] = SS_IMAGE_MANIFEST
+    return d
+
+
+rule ss_atlas_add:
+    input:
+        unpack(ss_atlas_add_inputs),
+    output:
+        SS_DIR / "atlas_added" / "{rvid}.json",
+    params:
+        cfg=json.dumps({k: SS_ATLAS_CFG.get(k) for k in ("path", "embed_model", "synthesis_weight")},
+                       sort_keys=True),
+    log:
+        OUT / "logs" / "study_section" / "atlas" / "{rvid}.log",
+    resources:
+        atlas=1,
+        ollama=1,
+    run:
+        h = log_to(log[0])
+        try:
+            client = OllamaClient.from_config(SUMMARIZE_CFG.get("ollama") or {})
+            with nratlas.Atlas(SS_ATLAS_CFG["path"]) as store:
+                res = store.add_summary(input.summary, SS_ATLAS_CFG, client, grant_path=input.grant,
+                                        card_path=getattr(input, "card", None),
+                                        image_manifest=getattr(input, "images", None), pubs_path=input.pubs)
+            pipeline.write_json(res, output[0])
+        finally:
+            release(h)
+
+
+rule ss_atlas_build:
+    input:
+        added=lambda wc: expand(SS_DIR / "atlas_added" / "{rvid}.json", rvid=ss_member_keys()),
+        text=SS_DIR / "similar" / "aims_extracted.txt",
+    output:
+        SS_ATLAS_BUILD,
+    params:
+        cfg=json.dumps(SS_ATLAS_CFG, sort_keys=True),
+    log:
+        OUT / "logs" / "study_section" / "atlas" / "build.log",
+    resources:
+        atlas=1,
+        ollama=1,
+    run:
+        h = log_to(log[0])
+        try:
+            client = OllamaClient.from_config(SUMMARIZE_CFG.get("ollama") or {})
+            text = Path(input.text).read_text() if SS_ATLAS_CFG.get("anchor") else None
+            anchor = {"label": "Your aims", "text": text,
+                      "description": "Your Specific Aims, embedded with the same model."} if text else None
+            res = nratlas.build(SS_ATLAS_CFG["path"], SS_ATLAS_CFG, client, anchor=anchor)
+            pipeline.write_json(res, output[0])
         finally:
             release(h)

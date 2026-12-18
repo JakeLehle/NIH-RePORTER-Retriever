@@ -613,8 +613,9 @@ def models_cmd(config_yaml, host, port):
               help="Which study section will review your aims? Sends AIMS_FILE (.txt, .docx or .pdf) to "
                    "Matchmaker, looks up the study section that reviewed each similar funded grant, screens "
                    "the aims for overlap with those grants (local LLM), ranks the study sections, then reads "
-                   "the rosters of the top sections and pulls each member's grants and recent papers. Writes "
-                   "to <output_dir>/study_section/ (or --out-dir). Alias: ss.")
+                   "the rosters of the top sections and pulls each member's grants and recent papers, then "
+                   "summarizes each reviewer (local LLM), makes reviewer flashcards and a reviewer network "
+                   "with your aims as a node. Writes to <output_dir>/study_section/ (or --out-dir). Alias: ss.")
 @click.argument("aims_file", type=click.Path(exists=True, dir_okay=False))
 @click.option("--config", "-c", "config_yaml", type=click.Path(dir_okay=False), default="config/config.yaml",
               show_default=True, help="study_section settings, output_dir and the Ollama model (summarize.ollama).")
@@ -622,6 +623,8 @@ def models_cmd(config_yaml, host, port):
 @click.option("--no-overlap", is_flag=True, help="Skip the overlap screen (no Ollama needed).")
 @click.option("--sections-only", is_flag=True,
               help="Stop after the section ranking (no rosters, members or PubMed).")
+@click.option("--members-only", is_flag=True,
+              help="Stop after members' grants and papers (no reviewer summaries, cards or network).")
 @click.option("--meetings", type=int, help="Recent meeting rosters to add temporary members from [default: 3].")
 @click.option("--activity-code", "activity_codes", multiple=True,
               help="Only count similar grants of this activity code, e.g. R01 for an R01 application. Repeatable.")
@@ -633,8 +636,8 @@ def models_cmd(config_yaml, host, port):
               help="Stop when the overlap screen finds this level (none = warn only).")
 @click.option("--model", help="Override summarize.ollama.model for the overlap screen.")
 @click.option("--port", type=int, help="Override summarize.ollama.port.")
-def studysection_cmd(aims_file, config_yaml, out_dir, no_overlap, sections_only, meetings, activity_codes,
-                     n_sections, include_sep, pin, exclude, stop_on, model, port):
+def studysection_cmd(aims_file, config_yaml, out_dir, no_overlap, sections_only, members_only, meetings,
+                     activity_codes, n_sections, include_sep, pin, exclude, stop_on, model, port):
     from . import studysection
     from .documents import DocumentError, read_document
     from .llm import LLMError
@@ -666,10 +669,17 @@ def studysection_cmd(aims_file, config_yaml, out_dir, no_overlap, sections_only,
         cfg.setdefault("summarize", {})
         cfg["summarize"]["ollama"] = {**(cfg["summarize"].get("ollama") or {}),
                                       **({"model": model} if model else {}), **({"port": port} if port else {})}
-    want_overlap = not no_overlap and studysection.settings(cfg)["overlap"].get("enabled", True)
-    if want_overlap and not ((cfg.get("summarize") or {}).get("ollama") or {}).get("model"):
+    sset = studysection.settings(cfg)
+    want_overlap = not no_overlap and sset["overlap"].get("enabled", True)
+    want_members = not sections_only and sset["roster"].get("enabled", True)
+    want_reviewers = want_members and not members_only and studysection.reviewers_enabled(cfg)
+    has_model = bool(((cfg.get("summarize") or {}).get("ollama") or {}).get("model"))
+    if want_overlap and not has_model:
         raise click.UsageError("The overlap screen needs an Ollama model: give --model, a --config with "
                                "summarize.ollama.model, or --no-overlap.")
+    if want_reviewers and not has_model:
+        raise click.UsageError("Reviewer summaries, cards and the network need an Ollama model: give --model, "
+                               "a --config with summarize.ollama.model, or --members-only.")
     try:
         text = read_document(aims_file)
     except DocumentError as err:
@@ -677,8 +687,8 @@ def studysection_cmd(aims_file, config_yaml, out_dir, no_overlap, sections_only,
     out = Path(out_dir) if out_dir else studysection.out_dir(cfg)
     click.echo(f"Read {len(' '.join(text.split())):,} characters from {aims_file}; writing to {out}")
     try:
-        res = studysection.run(text, cfg, out, overlap=want_overlap,
-                               members=not sections_only and studysection.settings(cfg)["roster"].get("enabled", True))
+        res = studysection.run(text, cfg, out, overlap=want_overlap, members=want_members,
+                               reviewers=want_reviewers)
     except OverlapStop as err:
         raise click.ClickException(str(err))
     except (MatchmakerError, LLMError) as err:
@@ -707,6 +717,16 @@ def studysection_cmd(aims_file, config_yaml, out_dir, no_overlap, sections_only,
                    f"{st.get('not_found', 0)} without NIH grants, {st.get('ambiguous', 0)} ambiguous")
         click.echo(f"Review {out / 'rosters' / 'rosters.md'} and {out / 'members' / 'members.md'}"
                    + (f" (fix ambiguous matches: {out / 'members' / 'unresolved.csv'})" if st.get("ambiguous") else ""))
+    if res.get("reviewers"):
+        rv = res["reviewers"]
+        click.echo(f"Reviewer summaries: {rv['summaries']} in {out / 'summaries'}")
+        if rv.get("cards"):
+            click.echo(f"Reviewer cards: {rv['cards']['cards']} -> {out / 'cards' / 'deck.pdf'} "
+                       f"({rv['cards'].get('slides') or 0} slides; also deck.pptx)")
+        if rv.get("atlas") and rv["atlas"].get("viewer"):
+            click.echo(f"Reviewer network: {rv['atlas']['n_officers']} reviewers, {rv['atlas']['n_modules']} "
+                       f"groups -> {rv['atlas']['viewer']}")
+        click.echo("NIH policy: do not contact study-section members about an application.")
 
 
 main.add_command(studysection_cmd, name="ss")

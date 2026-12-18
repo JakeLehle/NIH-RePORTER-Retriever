@@ -96,6 +96,36 @@ class FakeOllama(BaseHTTPRequestHandler):
                      "advice": "" if verdict == "none" else "Focus Aim 1 on a new cell type."}
             self._send({"message": {"role": "assistant", "content": json.dumps(reply)}})
             return
+        if "reviewer flashcard" in system.lower():
+            content = {
+                "focus": "Statistical genetics of gene regulation in human tissues.",
+                "core_questions": ["Which variants change gene expression?", "How do eQTLs act across tissues?",
+                                   "Which enhancers explain GWAS hits?"],
+                "models_approaches": ["eQTL mapping", "single-cell RNA-seq", "MPRA", "fine-mapping"],
+                "themes": ["Regulatory variation", "Tissue specificity", "Fine-mapping"],
+                "recent_directions": ["Single-cell eQTLs", "Long-read isoforms"],
+                "gaps": ["Few non-European cohorts", "Little in vivo validation"],
+                "will_ask": ["Is the cohort powered?", "How are variants validated?", "Which cell types?"],
+            }
+            content.update(FakeOllama.card_override)
+            self._send({"message": {"role": "assistant", "content": json.dumps(content)}})
+            return
+        if "name groups of nih study-section reviewers" in system.lower():
+            areas = re.findall(r"Themes: ([^;\n]+)", user)
+            top = max(set(areas), key=areas.count) if areas else "Mixed"
+            reply = {"name": f"{top.strip().title()} reviewers",
+                     "description": f"Reviewers working on {top.strip()}."}
+            self._send({"message": {"role": "assistant", "content": json.dumps(reply)}})
+            return
+        if "member of the study section" in system.lower() and req.get("format") != "json":
+            ids = list(dict.fromkeys(GRANT_ID.findall(user)))
+            pmids = re.findall(r"\[PMID (\d+)\]", user)
+            cites = " ".join([f"[{i}]" for i in ids[:1]] + [f"[PMID {p}]" for p in pmids[:2]])
+            content = ("## Expertise\nRegulatory genomics " + cites + ".\n\n## Methods and model systems\n"
+                       "eQTL mapping.\n\n## Recent directions\nSingle-cell work [PMID 99999999].\n\n"
+                       "## What they are likely to ask\nIs it powered?\n")
+            self._send({"message": {"role": "assistant", "content": content}})
+            return
         if "name groups of nih program officers" in system.lower():
             themes = re.findall(r"Themes: ([^;\n]+)", user)
             top = max(set(themes), key=themes.count) if themes else "Mixed"

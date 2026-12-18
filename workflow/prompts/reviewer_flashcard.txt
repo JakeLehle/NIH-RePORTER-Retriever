@@ -1,0 +1,21 @@
+=== SYSTEM ===
+You write a study flashcard (a reviewer flashcard) that helps an applicant learn what a member of an NIH study section works on and will look for when reviewing. You are given a summary of the member's grants and recent papers. Be specific: name actual diseases, genes, models, assays and questions from the material; never write generic statements. Use only the information provided. Reply with a single JSON object and nothing else.
+=== USER ===
+Make a reviewer flashcard for "{{REVIEWER}}".
+
+Return JSON with exactly these keys and limits:
+{
+  "focus": "the member's expertise, in at most 25 words",
+  "core_questions": ["3 to 5 scientific questions their own work asks, each under 18 words"],
+  "models_approaches": ["5 to 8 key methods, model systems or data types they use, each 1-4 words"],
+  "themes": ["3 to 5 areas of expertise, each 2-5 words"],
+  "recent_directions": ["2 to 4 recent directions from their newest papers, each under 15 words"],
+  "gaps": ["2 to 4 gaps or open questions in their own work, each under 15 words"],
+  "will_ask": ["3 to 5 questions or critiques they are likely to raise about an application in their area, each under 18 words"]
+}
+
+FACTS:
+{{FACTS}}
+
+SUMMARY:
+{{SYNTHESIS}}

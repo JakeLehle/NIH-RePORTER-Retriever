@@ -16,6 +16,12 @@ embedding shares doesn't make all officers look alike), then compared with Spear
 and cosine. Each officer keeps its top-k neighbours (plus any pair above min_rho); modules are
 Louvain communities (networkx, fixed seed), relabelled to match the previous build.
 Outputs go to ``{atlas}/build/`` and ``{atlas}/network.html``.
+
+The same store holds study-section reviewers instead (``kind="reviewer"``, rv_ summaries,
+a separate atlas folder; one store never mixes the two). A reviewer's texts are their grant
+digests plus their recent papers (title + abstract), and ``entity_info`` keeps their study
+sections for colouring. ``build(..., anchor=...)`` adds a fixed node, e.g. your aims, linked
+to the people most similar to it; it is not part of the modules.
 """
 
 from __future__ import annotations
@@ -55,6 +61,8 @@ CREATE TABLE IF NOT EXISTS officer_vectors(
   PRIMARY KEY(version_id, model, synthesis_weight));
 CREATE TABLE IF NOT EXISTS module_names(
   key TEXT PRIMARY KEY, name TEXT, description TEXT, model TEXT, created_at TEXT);
+CREATE TABLE IF NOT EXISTS entity_info(
+  po_key TEXT PRIMARY KEY, info_json TEXT);
 CREATE TABLE IF NOT EXISTS builds(
   build_id INTEGER PRIMARY KEY AUTOINCREMENT, built_at TEXT, params_json TEXT, modules_json TEXT);
 """
@@ -63,6 +71,9 @@ DEFAULTS = {"path": "atlas", "embed_model": "nomic-embed-text", "synthesis_weigh
             "similarity": "spearman", "top_k": 3, "min_rho": None, "resolution": 1.0, "seed": 42,
             "center": True, "name_modules": True}
 MAX_SYNTHESIS_CHARS = 6000
+MAX_PAPER_CHARS = 1500
+PREFIX = {"program_officer": "po_", "reviewer": "rv_"}
+MODULE_PROMPTS = {"program_officer": "module_name.txt", "reviewer": "reviewer_module_name.txt"}
 
 
 class AtlasError(RuntimeError):
@@ -127,19 +138,30 @@ class Atlas:
 
     # ---- adding
 
+    def kind(self) -> str | None:
+        row = self.con.execute("SELECT kind FROM versions LIMIT 1").fetchone()
+        return row["kind"] if row else None
+
     def add_summary(self, summary_path: str | Path, cfg: dict[str, Any], client: OllamaClient,
                     grant_path: str | Path | None = None, card_path: str | Path | None = None,
-                    image_manifest: str | Path | None = None) -> dict[str, Any]:
-        """Add (or update) one officer from its summary JSON. Embeds only grant texts not
-        already embedded with this model. Returns {po_key, version_id, new_version, embedded}."""
+                    image_manifest: str | Path | None = None, pubs_path: str | Path | None = None) -> dict[str, Any]:
+        """Add (or update) one officer (or reviewer) from its summary JSON. Embeds only texts
+        not already embedded with this model. Returns {po_key, version_id, new_version, embedded}."""
         cfg = config(cfg)
         summary_path = Path(summary_path).resolve()
         summary = read_json(summary_path)
         s = summary["portfolio"]
         pid = s.get("portfolio_id") or summary_path.stem
-        if not pid.startswith("po_"):
-            raise AtlasError(f"{summary_path.name}: only program-officer portfolios (po_*) go in the atlas")
-        po_key = pid[3:]
+        kind = summary.get("kind") or "program_officer"
+        prefix = PREFIX.get(kind)
+        if not prefix or not pid.startswith(prefix):
+            raise AtlasError(f"{summary_path.name}: only program-officer (po_*) or reviewer (rv_*) summaries "
+                             "go in an atlas")
+        have = self.kind()
+        if have and have != kind:
+            raise AtlasError(f"{self.path} holds {have.replace('_', ' ')}s; put {kind.replace('_', ' ')}s in "
+                             "their own atlas folder")
+        po_key = pid[len(prefix):]
         if card_path is None:
             guess = summary_path.parent.parent / "cards" / f"{pid}.json"
             card_path = guess if guess.exists() else None
@@ -160,12 +182,24 @@ class Atlas:
 
         ov = summary["overview"]
         officer = (card or {}).get("officer") or {}
-        name = officer.get("name") or s.get("label") or s.get("searched_for")
-        institute = officer.get("institute") or next(iter(ov.get("institutes") or {}), None)
+        rv = summary.get("reviewer") or {}
+        name = officer.get("name") or rv.get("name") or s.get("label") or s.get("searched_for")
+        institute = (officer.get("institute") or rv.get("institution")
+                     or (None if rv else next(iter(ov.get("institutes") or {}), None)))
+        texts = []  # (id, title, pis, org, text)
+        if kind == "reviewer":
+            src = pubs_path or (summary.get("summary") or {}).get("pubs_file")
+            pubs = read_json(src) if src and Path(src).exists() else {}
+            for p in pubs.get("papers") or []:
+                ab = " ".join((p.get("abstract") or "").split())[:MAX_PAPER_CHARS]
+                texts.append((f"PMID{p['pmid']}", p.get("title"), [], p.get("journal"),
+                              "\n".join(x for x in [p.get("title"), ab] if x)))
         # versions are keyed on the summary's content, not the file: a refresh that rewrites
         # the summary with new timestamps but the same grants and text is not a new version
         from .summarize import content_sha
         sha = content_sha(summary)
+        if texts:
+            sha = _sha(sha + json.dumps([t[0] for t in texts]))
         now = _now()
         cur = self.con.cursor()
         row = cur.execute("SELECT version_id, summary_sha256 FROM versions WHERE po_key=? "
@@ -177,7 +211,7 @@ class Atlas:
                 "INSERT INTO versions(po_key, portfolio_id, kind, summary_path, summary_md, summary_sha256, "
                 "retrieved_at, summarized_at, added_at, n_grants, total_award, card_json, synthesis_text) "
                 "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (po_key, pid, "program_officer", str(summary_path), str(summary_path.with_suffix(".md")), sha,
+                (po_key, pid, kind, str(summary_path), str(summary_path.with_suffix(".md")), sha,
                  s.get("retrieved_at"), (summary.get("summary") or {}).get("generated_at"), now,
                  ov.get("n_grants"), ov.get("total_award_latest_fy"),
                  json.dumps(card) if card else None, synthesis))
@@ -190,6 +224,9 @@ class Atlas:
                     version_id, d["core_project_num"], d.get("title"),
                     json.dumps([p.get("name") for p in g.get("principal_investigators") or []]),
                     (g.get("organization") or {}).get("name"), text, _sha(text)))
+            for tid, title, pis, org, text in texts:
+                cur.execute("INSERT OR REPLACE INTO grants VALUES(?,?,?,?,?,?,?)",
+                            (version_id, tid, title, json.dumps(pis), org, text, _sha(text)))
         else:
             version_id = row["version_id"]
             # same content: refresh the paths, retrieval date and card for this version
@@ -203,6 +240,12 @@ class Atlas:
             "institute=excluded.institute, email=COALESCE(excluded.email, officers.email), "
             "last_updated=excluded.last_updated, latest_version=excluded.latest_version",
             (po_key, name, institute, officer.get("email"), now, now, version_id))
+        if rv:
+            info = {"sections": [x.get("section") for x in rv.get("sections") or []],
+                    "roles": {x.get("section"): x.get("role") for x in rv.get("sections") or []},
+                    "role_line": rv.get("role_line"), "n_papers": ov.get("n_papers"),
+                    "match": (rv.get("match") or {}).get("confidence")}
+            cur.execute("INSERT OR REPLACE INTO entity_info VALUES(?,?)", (po_key, json.dumps(info)))
         self.con.commit()
         embedded = self.ensure_vectors(cfg, client, version_ids=[version_id])
         return {"po_key": po_key, "version_id": version_id, "new_version": new_version, "embedded": embedded}
@@ -282,6 +325,7 @@ class Atlas:
         q = ",".join("?" * len(vids))
         self.con.execute(f"DELETE FROM officer_vectors WHERE version_id IN ({q})", vids)
         self.con.execute(f"DELETE FROM grants WHERE version_id IN ({q})", vids)
+        self.con.execute("DELETE FROM entity_info WHERE po_key=?", (po_key,))
         self.con.execute("DELETE FROM versions WHERE po_key=?", (po_key,))
         self.con.execute("DELETE FROM officers WHERE po_key=?", (po_key,))
         self.con.commit()
@@ -295,13 +339,16 @@ class Atlas:
         cfg = config(cfg)
         rows = self.con.execute(
             "SELECT o.*, v.n_grants, v.total_award, v.card_json, v.summary_md, v.retrieved_at, "
-            "v.portfolio_id, v.version_id, v.synthesis_text, ov.vector FROM officers o JOIN versions v ON v.version_id=o.latest_version "
+            "v.portfolio_id, v.version_id, v.synthesis_text, v.kind, ei.info_json, ov.vector FROM officers o "
+            "JOIN versions v ON v.version_id=o.latest_version "
             "JOIN officer_vectors ov ON ov.version_id=v.version_id AND ov.model=? AND ov.synthesis_weight=? "
+            "LEFT JOIN entity_info ei ON ei.po_key=o.po_key "
             "ORDER BY o.name", (cfg["embed_model"], float(cfg["synthesis_weight"]))).fetchall()
         meta = [dict(r) for r in rows]
         vecs = np.array([_from_blob(r["vector"]) for r in rows]) if rows else np.zeros((0, 0))
         for m in meta:
             m.pop("vector", None)
+            m["info"] = json.loads(m.pop("info_json") or "null") or {}
         return meta, vecs
 
 
@@ -390,7 +437,8 @@ def stabilize(new: list[set[str]], previous: dict[str, int] | None) -> dict[str,
     return {k: assigned[i] for i, c in enumerate(new) for k in c}
 
 
-MODULE_PROMPT = Path(__file__).resolve().parent.parent / "workflow" / "prompts" / "module_name.txt"
+PROMPT_DIR = Path(__file__).resolve().parent.parent / "workflow" / "prompts"
+MODULE_PROMPT = PROMPT_DIR / "module_name.txt"
 
 
 def _member_text(m: dict[str, Any]) -> str:
@@ -404,7 +452,7 @@ def _member_text(m: dict[str, Any]) -> str:
 
 
 def name_modules(atlas: "Atlas", meta: list[dict[str, Any]], assignment: dict[str, int],
-                 client: OllamaClient | None) -> dict[int, dict[str, str]]:
+                 client: OllamaClient | None, prompt_path: str | Path | None = None) -> dict[int, dict[str, str]]:
     """A short name + description per module, written by the local LLM from its members'
     card focus and themes. Cached by (model, prompt, members and their versions), so a
     module is only renamed when its membership or a member's summary changes.
@@ -414,7 +462,7 @@ def name_modules(atlas: "Atlas", meta: list[dict[str, Any]], assignment: dict[st
     by_mod: dict[int, list[dict[str, Any]]] = {}
     for m in meta:
         by_mod.setdefault(assignment[m["po_key"]], []).append(m)
-    prompt = Prompt(MODULE_PROMPT)
+    prompt = Prompt(prompt_path or MODULE_PROMPT)
     out: dict[int, dict[str, str]] = {}
     for mid, members in sorted(by_mod.items()):
         fallback = {"name": f"Module {mid}", "description": ""}
@@ -452,9 +500,29 @@ def name_modules(atlas: "Atlas", meta: list[dict[str, Any]], assignment: dict[st
     return out
 
 
+def anchor_similarity(vecs: np.ndarray, anchor: np.ndarray, center: bool = True) -> tuple[np.ndarray, np.ndarray]:
+    """(Spearman, cosine) of one extra vector against every node, centred on the nodes' mean
+    (the anchor does not shift the centre)."""
+    x, a = np.asarray(vecs, dtype=np.float64), np.asarray(anchor, dtype=np.float64)
+    if center and len(x) >= 3:
+        mu = x.mean(axis=0, keepdims=True)
+        x, a = x - mu, a - mu[0]
+    # Spearman = Pearson on ranks (pandas' Series.corr(method="spearman") would need scipy)
+    ra = pd.Series(a).rank().to_numpy()
+    rx = pd.DataFrame(x.T).rank().to_numpy().T
+    with np.errstate(invalid="ignore", divide="ignore"):
+        rho = np.array([np.corrcoef(ra, r)[0, 1] for r in rx]) if len(rx) else np.zeros(0)
+    rho = np.nan_to_num(rho, nan=0.0)
+    cos = np.array([float(_unit(a) @ _unit(v)) for v in x])
+    return rho, cos
+
+
 def build(atlas_path: str | Path, cfg: dict[str, Any] | None = None, client: OllamaClient | None = None,
-          viewer: bool = True) -> dict[str, Any]:
-    """Build the officer network from everything in the atlas and write the outputs."""
+          viewer: bool = True, anchor: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Build the network from everything in the atlas and write the outputs.
+
+    ``anchor``: {"label": "Your aims", "text": ...}, embedded and shown as a fixed node linked
+    to its ``anchor_top_k`` (5) most similar people; written to build/anchor_similarity.tsv."""
     cfg = config(cfg)
     with Atlas(atlas_path) as atlas:
         atlas.ensure_vectors(cfg, client)  # e.g. after switching embedding model
@@ -471,8 +539,10 @@ def build(atlas_path: str | Path, cfg: dict[str, Any] | None = None, client: Oll
         prev = json.loads(last["modules_json"]) if last else None
         assignment = stabilize([{keys[i] for i in c} for c in comms], prev)
 
+        kind = meta[0].get("kind") or "program_officer"
         if cfg.get("name_modules", True):
-            mod_names = name_modules(atlas, meta, assignment, client)
+            mod_names = name_modules(atlas, meta, assignment, client,
+                                     cfg.get("module_prompt") or PROMPT_DIR / MODULE_PROMPTS.get(kind, "module_name.txt"))
         else:
             mod_names = {mid: {"name": f"Module {mid}", "description": ""} for mid in set(assignment.values())}
 
@@ -501,10 +571,28 @@ def build(atlas_path: str | Path, cfg: dict[str, Any] | None = None, client: Oll
         atlas.con.execute("INSERT INTO builds(built_at, params_json, modules_json) VALUES(?,?,?)",
                           (summary["built_at"], json.dumps(params), json.dumps(assignment)))
         atlas.con.commit()
+        anchor_data = None
+        if anchor and anchor.get("text"):
+            if client is None:
+                raise AtlasError("An anchor node needs an Ollama client to embed its text")
+            avec = np.array(client.embed([anchor["text"].strip()[:20000]], cfg["embed_model"])[0])
+            rho, cos = anchor_similarity(vecs, avec, cfg["center"])
+            order = list(np.argsort(-(rho if cfg["similarity"] == "spearman" else cos)))
+            top = order[:int(cfg.get("anchor_top_k") or 5)]
+            anchor_data = {"label": anchor.get("label") or "Your aims",
+                           "description": anchor.get("description") or "",
+                           "links": [{"key": keys[i], "rho": round(float(rho[i]), 4), "cosine": round(float(cos[i]), 4)}
+                                     for i in top],
+                           "rho": [round(float(v), 4) for v in rho], "cosine": [round(float(v), 4) for v in cos]}
+            pd.DataFrame([{"key": keys[i], "name": names[i], "rho": round(float(rho[i]), 4),
+                           "cosine": round(float(cos[i]), 4), "module": assignment[keys[i]]} for i in order]
+                         ).to_csv(out / "anchor_similarity.tsv", sep="\t", index=False)
+            summary["anchor"] = {"label": anchor_data["label"], "top": [x["key"] for x in anchor_data["links"]]}
+            (out / "build.json").write_text(json.dumps(summary, indent=2))
         if viewer:
             from .viewer import render_viewer
             render_viewer(atlas.path / "network.html", meta, keys, sim_s, sim_c, el, assignment, summary,
-                          module_names=mod_names)
+                          module_names=mod_names, kind=kind, anchor=anchor_data)
             summary["viewer"] = str(atlas.path / "network.html")
         log.info("Atlas build: %d officers, %d edges, %d modules (modularity %s)", len(keys), len(el),
                  summary["n_modules"], None if q is None else round(q, 3))
