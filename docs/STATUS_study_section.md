@@ -9,7 +9,7 @@ is in `docs/PLAN_study_section.md` (decisions §2, phases §6, progress log §10
 |---|---|---|---|
 | S1 | similar funded grants → overlap screen → ranked study sections | #11 | merged |
 | S2 | rosters → reviewers matched to RePORTER profiles → their grants + papers | #12 | merged |
-| S3 | reviewer summaries → reviewer flashcards → reviewer network with the aims node | #13 | open (commit `05cace0` + this note) |
+| S3 | reviewer summaries → reviewer flashcards → reviewer network with the aims node | #13 | merged |
 | S4 | fit, novelty, sweet spot (P4.1–P4.5) | – | not started |
 
 - Repo `JakeLehle/NIH-RePORTER-Retriever`. Work branch: `claude/nih-grants-portfolio-scraper-qa9bku`.
