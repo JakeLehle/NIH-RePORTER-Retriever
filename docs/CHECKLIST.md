@@ -210,6 +210,8 @@ server's A/B test found reasoning output ("thinking") was the main cost.
       plausible, and is the framing advice specific to your aims? The sweet spot needs the PO
       summaries in the same output folder (a full `nih-reporter run` with Matchmaker), or run
       `nih-reporter sweetspot -c config/config_matchmaker.yaml` afterwards.
+      Step-by-step brief for an agent doing the S1–S4 server run, with checks and a
+      report template: `docs/AGENT_BRIEF_server_run.md`.
 
 ### Later: speed and upkeep
 - [ ] Decide if the summary time is worth it once quality is graded.

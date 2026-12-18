@@ -10,7 +10,7 @@ is in `docs/PLAN_study_section.md` (decisions §2, phases §6, progress log §10
 | S1 | similar funded grants → overlap screen → ranked study sections | #11 | merged |
 | S2 | rosters → reviewers matched to RePORTER profiles → their grants + papers | #12 | merged |
 | S3 | reviewer summaries → reviewer flashcards → reviewer network with the aims node | #13 | merged |
-| S4 | aims split → member fit + novelty → section fit → PO × section sweet spot; refresh roster changes | #14 | open |
+| S4 | aims split → member fit + novelty → section fit → PO × section sweet spot; refresh roster changes | #14 | merged |
 
 - Repo `JakeLehle/NIH-RePORTER-Retriever`. Work branch: `claude/nih-grants-portfolio-scraper-qa9bku`.
   The user merges PRs into `main` himself. After a merge, fast-forward the branch to
@@ -277,7 +277,8 @@ ncbi (top level): email null, api_key_env NCBI_API_KEY (the key is read only fro
 
 ## What is next
 
-- Run S1–S4 on Arc with qwen3.8:27b (`docs/CHECKLIST.md`, server steps). Things to read
+- Run S1–S4 on Arc with qwen3.8:27b (`docs/CHECKLIST.md`, server steps; the step-by-step
+  brief for the server agent is `docs/AGENT_BRIEF_server_run.md`). Things to read
   closely there: whether the member-fit classes look sensible on real summaries, whether the
   LLM aims split is needed for aims pages without "Aim N" headings, and the section-fit text.
 - The weights (`fit.embed_weight`, `SECTION_WEIGHTS`, `CLASS_SCORE`) are first guesses;

@@ -753,7 +753,8 @@ for 30 days (`roster.cache_days`, `members.cache_days`); a reviewer is redone so
 their override or the year settings change.
 
 Settings are in the `study_section:` block of the config (plan and design notes:
-`docs/PLAN_study_section.md`, `docs/STATUS_study_section.md`).
+`docs/PLAN_study_section.md`, `docs/STATUS_study_section.md`; for a first run on a cluster,
+`docs/AGENT_BRIEF_server_run.md` lists the steps, the checks and what to report).
 
 Run `nih-reporter doctor` on the node that will run the pipeline: it checks that every web
 service the modes use is reachable (compute nodes are often more locked down than login
@@ -798,6 +799,31 @@ nodes).
   that nothing else is using the GPU, or lower `cards.image.size` to 768.
 - **A step can't reach a website on a compute node.** Run `nih-reporter doctor` there; it
   lists each host the pipeline needs and whether it answers.
+- **Study sections: a roster has 0 members.** The section is probably not a current CSR
+  standing section (see `rosters/rosters.md`), or the CSR/eRA page layout changed. Open the
+  section's CSR page and compare; `--pin CODE` / `--exclude CODE` change the selection.
+- **Study sections: a reviewer is matched to the wrong person, or not at all.** Check
+  `members/members.md` and `unresolved.csv`, set `study_section.members.overrides`
+  (profile id, or `null` to leave the person out) and re-run; only those reviewers are redone.
+- **Study sections: PubMed answers 429 (too many requests).** Set an NCBI key in an
+  environment variable (`export NCBI_API_KEY=...`); without one the limit is 3 requests/s.
+- **Fit: the aims were treated as one aim.** `fit/aims.json` shows `"method": "whole"`: the
+  extracted text (`similar/aims_extracted.txt`) has no "Aim 1 / Aim 2" headings and the LLM
+  split failed (the reason is in `<output_dir>/logs/study_section/fit/aims.log` for a
+  pipeline run). Put "Aim 1:", "Aim 2:" at the start of each aim and run again.
+- **Fit: many reviewers are "unknown".** They have no grants and no papers in the window
+  (`members/members.md`); fix their match with an override, or widen `members.pub_years`.
+- **Fit: to re-judge after editing a prompt.** The fit cache is keyed on the prompt text,
+  so an edited `member_fit.txt` / `section_fit.txt` redoes only those calls:
+  `nih-reporter run CONFIG --target study_section --forcerun ss_fit ss_section_fit`.
+- **Sweet spot: "No officer summaries".** It needs the PO-mode results (`summaries/po_*.json`)
+  in `output_dir`, or `nih-reporter sweetspot --po-run DIR`. "section_fit.json not found"
+  means the study-section run stopped before the fit step (`--no-fit`, `--members-only`,
+  or the reviewer steps are off).
+- **Sweet spot: PO fit uses only the Matchmaker share** (`embed_percentile` empty in
+  `sweet_spot.json`). Those officers are not in the officer atlas: run
+  `nih-reporter atlas add <output_dir>/summaries/` (needs `nomic-embed-text`), then re-run
+  `nih-reporter sweetspot`.
 - **A summary cites grant numbers that aren't in the portfolio.** It's flagged at the top
   of the report. Larger models do this less (see "Speed").
 
