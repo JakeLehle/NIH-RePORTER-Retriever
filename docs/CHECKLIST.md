@@ -219,9 +219,10 @@ server's A/B test found reasoning output ("thinking") was the main cost.
 - [ ] **Decide:** the monthly refresh (`refresh.sbatch`, 4 h) now redoes the study-section
       run too (`study_section.enabled: true`): raise `--time`, or refresh with a config that
       has `study_section.enabled: false` (`docs/scheduling.md`).
-- [ ] **On the server, round 2:** `docs/AGENT_BRIEF_server_run.md` §9. Save `fit/` as
-      `fit_round1/`, pull, dry run (only ~220 `ss_fit` + section fit + sweet spot), run,
-      compare the classes and the sweet spot.
+- [ ] **On the server, full test:** `docs/AGENT_BRIEF_full_test.md`. The whole pipeline from
+      scratch in `results_fulltest/` (own atlas, own Ollama on port 11435, about 10–11 h),
+      then a rerun no-op, a timed refresh, and the S4 comparison with round 1
+      (`workflow/scripts/compare_fit.py`).
 
 ### Later: speed and upkeep
 - [ ] Decide if the summary time is worth it once quality is graded.

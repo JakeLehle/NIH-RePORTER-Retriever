@@ -312,9 +312,12 @@ ncbi (top level): email null, api_key_env NCBI_API_KEY (the key is read only fro
 
 ## What is next
 
-- Round 2 on Arc (`docs/AGENT_BRIEF_server_run.md` §9): rerun only the fit with the
-  revised prompt and compare the class counts, coverage and sweet spot with round 1.
-  Then decide on the weights.
+- Full end-to-end test on Arc (`docs/AGENT_BRIEF_full_test.md`): everything from scratch in
+  `results_fulltest/` + `atlas_fulltest/` with a private Ollama on port 11435, via
+  `refresh.sbatch ACTION=run`. It compares the fit with round 1 using
+  `workflow/scripts/compare_fit.py` (CNBT as the control) and times a refresh. Then decide
+  on the weights and the refresh `--time`. (The narrower round 2 in
+  `AGENT_BRIEF_server_run.md` §9 is covered by it.)
 - The weights (`fit.embed_weight`, `SECTION_WEIGHTS`, `CLASS_SCORE`) are first guesses;
   tune them after a real run.
 - SEP rosters remain out of scope (no standing roster or CSR page).

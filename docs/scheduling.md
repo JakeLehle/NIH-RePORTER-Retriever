@@ -50,7 +50,8 @@ runs the refresh with the server profile (`profiles/server`), and stops Ollama a
    | `OLLAMA_BIN_DIR` | `/work/sdz852/.conda/envs/agentic-arc/bin` | folder with a **GPU** `ollama` (conda-forge's is CPU-only) |
    | `OLLAMA_MODELS` | `/work/sdz852/ollama/models` | Ollama model store |
    | `HF_HOME` | `/work/sdz852/hf_cache` | Hugging Face cache (card illustrations) |
-   | `OLLAMA_URL` | `http://localhost:11434` | use an Ollama that is already running |
+   | `OLLAMA_URL` | `http://localhost:11434` | the Ollama to use; started on that host:port if nothing answers. Give a job its own port (and the same `summarize.ollama.port` in its config) so two jobs on one node never share an Ollama: each job stops the one it started |
+   | `ACTION` | `refresh` | `run` = a plain `nih-reporter run` (e.g. a long test run) instead of a refresh; no resubmission |
    | `RESUBMIT_EVERY` | unset | e.g. `30days`: schedule the next run (see 3a) |
 
 2. Try it once by hand:

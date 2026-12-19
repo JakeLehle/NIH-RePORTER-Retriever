@@ -6,6 +6,9 @@ run the new study-section mode with the real model for the first time, check its
 and write down every problem you find. Fixes are made later in the cloud session that
 wrote the code, so a precise report is worth more than a workaround.
 
+**Full end-to-end test after PR #16?** Use `docs/AGENT_BRIEF_full_test.md` instead: it runs
+everything from scratch in `results_fulltest/` and compares with this first run.
+
 **Round 2 (after the 2026-12-19 fixes)?** The first server run is done. Go to §9 for the
 short re-check of the fit step; the rest of this brief still applies.
 
