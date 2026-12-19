@@ -35,7 +35,12 @@ new awards cluster around council rounds (roughly January, May and August–Sept
 runs the refresh with the server profile (`profiles/server`), and stops Ollama afterwards.
 
 1. Check the `#SBATCH` lines (partition, account, GPU, time). The defaults are for UTSA
-   Arc: `gpu2v100` rejects `--mem`, and `--ntasks=1` is required. The script's paths are
+   Arc: `gpu2v100` rejects `--mem`, and `--ntasks=1` is required. **Time:** 4 h covers
+   the officer pipeline. With `study_section.enabled: true` the refresh also redoes the
+   study-section run (similar grants re-queried; rosters, reviewers and syntheses after
+   their 30-day cache), which can take several hours for ~220 reviewers. Raise `--time`
+   within the partition's limit (`sinfo -p gpu2v100 -o "%l"`), or point `CONFIG` at a copy
+   of the config with `study_section.enabled: false`. The script's paths are
    variables you can override, e.g. `sbatch --export=ALL,ENV_BIN=...,OLLAMA_BIN_DIR=... ...`:
 
    | Variable | Default (Arc) | What |

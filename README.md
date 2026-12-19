@@ -532,6 +532,15 @@ Ollama binary, model stores) are overridable variables, and their defaults are f
 `scrontab`, cron on a login node, and cron or systemd timers for machines without SLURM are
 all in **[docs/scheduling.md](docs/scheduling.md)**.
 
+**With `study_section.enabled: true` the refresh also redoes the study-section run.** It
+re-queries the similar grants and re-reads rosters and reviewers once their cache
+(30 days) has expired, and every reviewer with new papers gets a new synthesis and card.
+For about 220 reviewers that can take several hours, longer than the script's
+`#SBATCH --time=04:00:00`. Raise `--time` (check the partition's limit with
+`sinfo -p <partition> -o "%l"`), or give the refresh a config with
+`study_section.enabled: false` and refresh the study sections separately when you need them.
+Don't start another run on the same output folder while a refresh is running.
+
 ## Officer network (atlas)
 
 The pipeline keeps a growing **atlas** of program officers (`atlas/` in the project, set by
@@ -813,9 +822,16 @@ nodes).
   pipeline run). Put "Aim 1:", "Aim 2:" at the start of each aim and run again.
 - **Fit: many reviewers are "unknown".** They have no grants and no papers in the window
   (`members/members.md`); fix their match with an override, or widen `members.pub_years`.
-- **Fit: to re-judge after editing a prompt.** The fit cache is keyed on the prompt text,
-  so an edited `member_fit.txt` / `section_fit.txt` redoes only those calls:
-  `nih-reporter run CONFIG --target study_section --forcerun ss_fit ss_section_fit`.
+- **Fit: to re-judge after editing a prompt.** The S4 prompts are inputs of their rules and
+  the fit cache is keyed on the prompt text, so after editing `member_fit.txt`,
+  `section_fit.txt` or `sweet_spot.txt` a normal `nih-reporter run CONFIG` redoes only those
+  calls.
+- **Study sections: changed `n_sections`, `meetings`, `pin`… but the pipeline didn't redo the
+  sections.** Each stage records the settings it ran with in
+  `<output_dir>/study_section/.settings/`, and the CLI (`nih-reporter ss`) writes the same
+  files, so changed settings rerun the stage whichever way the earlier run was made.
+  Outputs made before these files existed are adopted as they are: if one of those is
+  stale, delete `study_section/sections/sections.json` (or the stage's output) and run again.
 - **Sweet spot: "No officer summaries".** It needs the PO-mode results (`summaries/po_*.json`)
   in `output_dir`, or `nih-reporter sweetspot --po-run DIR`. "section_fit.json not found"
   means the study-section run stopped before the fit step (`--no-fit`, `--members-only`,

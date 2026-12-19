@@ -263,7 +263,9 @@ def illustrate_cards(card_paths: list[str | Path], cards_dir: str | Path, cfg: d
         for i, (pid, seed, path, entry) in enumerate(todo, 1):
             t0 = time.monotonic()
             try:
-                full = f"{prompts[pid]}. {icfg['style']}" if icfg["style"] else prompts[pid]
+                # style first: CLIP reads only 77 tokens, so a long scene prompt is cut at its
+                # end rather than losing the style (the cache key holds both parts unchanged)
+                full = f"{icfg['style']}. {prompts[pid]}" if icfg["style"] else prompts[pid]
                 backend.generate(full, icfg["negative"], seed, path)
                 manifest[pid] = entry
                 log.info("Image %d/%d for %s in %.1fs", i, len(todo), pid, time.monotonic() - t0)

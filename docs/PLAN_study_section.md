@@ -263,3 +263,20 @@ New:
   10 peripheral / 13 outside, GHD 0.76 (50 s); full Snakemake (PO mode + study section,
   2 sections) 318/318 jobs, 3 officers × GCAT/GHD, recommended GCAT (0.80), top pair
   Gilchrist × GCAT (0.64). Real-LLM run on Arc still open.
+- 2026-12-19: first server run of S1–S4 (Arc, qwen3.8:27b, HPV-HNSCC aims PDF): CONC/CNBT/CIC,
+  220 reviewers, 1,329 jobs in 7 h 32 min; rerun a no-op. Two fixes:
+  - Settings stamps (`<study_section>/.settings/`). Snakemake did not see that a CLI run had
+    used other settings (no metadata), so the 1-section smoke test blocked the 3-section run.
+  - Member fit. The classes were 177 outside / 34 peripheral / 8 adjacent / 0 core. The
+    prompt now defines all four levels, puts the per-aim levels first, makes the class the
+    best per-aim level, and judges as a reviewer would. Per-aim labels are matched
+    tolerantly, and the S4 prompts are rule inputs.
+
+  158 tests pass. Round 2 (rerun the fit only, compare) is in
+  `docs/AGENT_BRIEF_server_run.md` §9.
+- 2026-12-19: report review. Further details from the first run:
+  - Most similar grants were reviewed outside the standing sections (NCI-J, SEPs, DSR).
+    All three selected sections got "poor fit"; CNBT (0/0/3/71) is the control for round 2.
+  - The image style is now placed before the scene prompt, because CLIP cut it at 77 tokens.
+  - The monthly refresh now includes the study-section run, which can exceed the 4 h
+    sbatch (documented; the user decides).

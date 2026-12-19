@@ -212,6 +212,16 @@ server's A/B test found reasoning output ("thinking") was the main cost.
       `nih-reporter sweetspot -c config/config_matchmaker.yaml` afterwards.
       Step-by-step brief for an agent doing the S1–S4 server run, with checks and a
       report template: `docs/AGENT_BRIEF_server_run.md`.
+- [x] S1–S4 first server run (2026-12-18): CONC/CNBT/CIC, 220 reviewers, 1,329 jobs in
+      7 h 32 min, rerun a no-op. Found: (B1) a CLI run's settings were not seen by Snakemake
+      (fixed: settings stamps); fit classes too harsh (177 outside / 0 core; fixed: member-fit
+      prompt revised, per-aim matching made tolerant).
+- [ ] **Decide:** the monthly refresh (`refresh.sbatch`, 4 h) now redoes the study-section
+      run too (`study_section.enabled: true`): raise `--time`, or refresh with a config that
+      has `study_section.enabled: false` (`docs/scheduling.md`).
+- [ ] **On the server, round 2:** `docs/AGENT_BRIEF_server_run.md` §9. Save `fit/` as
+      `fit_round1/`, pull, dry run (only ~220 `ss_fit` + section fit + sweet spot), run,
+      compare the classes and the sweet spot.
 
 ### Later: speed and upkeep
 - [ ] Decide if the summary time is worth it once quality is graded.
