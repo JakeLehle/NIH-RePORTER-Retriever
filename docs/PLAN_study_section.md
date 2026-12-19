@@ -280,3 +280,7 @@ New:
   - The image style is now placed before the scene prompt, because CLIP cut it at 77 tokens.
   - The monthly refresh now includes the study-section run, which can exceed the 4 h
     sbatch (documented; the user decides).
+- 2026-12-19: PR #16 merged. Added `docs/AGENT_BRIEF_full_test.md` (a full run from scratch
+  on the HPV-HNSCC aims in `results_fulltest/`, compared with round 1),
+  `workflow/scripts/compare_fit.py`, and `refresh.sbatch` `ACTION=run` + a private Ollama port
+  via `OLLAMA_URL`.

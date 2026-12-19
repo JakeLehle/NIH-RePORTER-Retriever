@@ -763,7 +763,8 @@ their override or the year settings change.
 
 Settings are in the `study_section:` block of the config (plan and design notes:
 `docs/PLAN_study_section.md`, `docs/STATUS_study_section.md`; for a first run on a cluster,
-`docs/AGENT_BRIEF_server_run.md` lists the steps, the checks and what to report).
+`docs/AGENT_BRIEF_server_run.md` lists the steps, the checks and what to report; for a full
+end-to-end test from scratch in a separate folder, `docs/AGENT_BRIEF_full_test.md`).
 
 Run `nih-reporter doctor` on the node that will run the pipeline: it checks that every web
 service the modes use is reachable (compute nodes are often more locked down than login
