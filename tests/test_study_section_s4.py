@@ -273,3 +273,40 @@ def test_cli_studysection_s4(tmp_path, ollama, monkeypatch):
     out = tmp_path / "res" / "study_section" / "fit"
     for f in ("aims.json", "section_fit.json", "section_fit.md", "member_fit.csv", "members/rv_vance_otto.json"):
         assert (out / f).exists(), f
+    # the CLI records the settings each stage ran with (--meetings 1 overrides the config)
+    st = tmp_path / "res" / "study_section" / ".settings"
+    assert {p.name for p in st.iterdir()} == {"similar.json", "sections.json", "roster.json", "members.json"}
+    assert json.loads((st / "roster.json").read_text())["roster"]["meetings"] == 1
+    assert json.loads((st / "similar.json").read_text())["aims_sha256"]
+
+
+def test_settings_stamp(tmp_path):
+    """New stamps are backdated (existing outputs are adopted); changed stamps are fresh,
+    so Snakemake reruns a stage whose outputs the CLI made with other settings."""
+    import os
+    ss = studysection.settings({})
+    p = studysection.settings_stamp(ss, tmp_path, "sections")
+    assert p == tmp_path / ".settings" / "sections.json" and p.stat().st_mtime == 0
+    studysection.settings_stamp(ss, tmp_path, "sections")
+    assert p.stat().st_mtime == 0                                   # unchanged: not rewritten
+    ss["sections"]["n_sections"] = 1
+    studysection.settings_stamp(ss, tmp_path, "sections")
+    assert p.stat().st_mtime > 1e9 and json.loads(p.read_text())["sections"]["n_sections"] == 1
+    a = studysection.settings_stamp(ss, tmp_path, "similar", "Aim 1. X")
+    os.utime(a, (5, 5))
+    studysection.settings_stamp(ss, tmp_path, "similar", "Aim 1. Y")   # other aims text
+    assert a.stat().st_mtime > 1e9
+
+
+def test_norm_reply_matches_aim_labels():
+    ids = ["Aim 1", "Aim 2"]
+    r = nrfit._norm_reply({"class": "Adjacent", "per_aim": [
+        {"aim": "Aim 2: Define the neoantigens", "level": "core"},
+        {"aim": "1", "level": "adjacent"}]}, ids)
+    assert r["class"] == "adjacent" and [x["level"] for x in r["per_aim"]] == ["adjacent", "core"]
+    r = nrfit._norm_reply({"class": "great", "per_aim": [{"aim": "First aim", "level": "peripheral"},
+                                                          {"aim": "Second aim", "level": "bogus"}]}, ids)
+    assert r["class"] == "peripheral" and [x["level"] for x in r["per_aim"]] == ["peripheral", "none"]
+    r = nrfit._norm_reply({"class": "outside", "per_aim": [{"aim": "Specific Aim II", "level": "core"}]},
+                          ["Aim I", "Aim II"])
+    assert [x["level"] for x in r["per_aim"]] == ["none", "core"]

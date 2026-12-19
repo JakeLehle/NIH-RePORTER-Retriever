@@ -15,7 +15,7 @@ is in `docs/PLAN_study_section.md` (decisions §2, phases §6, progress log §10
 - Repo `JakeLehle/NIH-RePORTER-Retriever`. Work branch: `claude/nih-grants-portfolio-scraper-qa9bku`.
   The user merges PRs into `main` himself. After a merge, fast-forward the branch to
   `origin/main` before the next phase.
-- Tests: 156 pass (`test_study_section.py` 14, `_s2.py` 20, `_s3.py` 12, `_s4.py` 10, plus
+- Tests: 158 pass (`test_study_section.py` 14, `_s2.py` 20, `_s3.py` 12, `_s4.py` 12, plus
   the earlier PO-mode suites).
 
 ## Pipeline, end to end
@@ -185,6 +185,16 @@ ncbi (top level): email null, api_key_env NCBI_API_KEY (the key is read only fro
 - Section score = 0.4 × share of aims covered (≥ 2 core/adjacent members) + 0.35 × mean of
   the top-3 member fits + 0.25 × adjacent share. The LLM adds the verdict and the text for
   the PHS Assignment Request Form (never member names, never "contact").
+- Settings stamps (`studysection.settings_stamp`, `STAMPED`): `run_similar`,
+  `run_sections`, `run_rosters` and `run_member` write `<out>/.settings/{similar,sections,roster,members}.json`
+  (the stage's settings; for similar also the sha256 of the aims text), only when the
+  content changes. The matching rules take them as inputs (`ss_stamp()` in the .smk). A
+  new stamp is dated 1970 (existing outputs adopted); a changed one gets the current time.
+  So CLI-then-Snakemake runs with different settings rerun the stage.
+- The S4 prompts are rule inputs (`ss_prompt()` in the .smk), so an edited prompt reruns
+  only `ss_aims` / `ss_fit` / `ss_section_fit` / `ss_sweetspot`.
+- `fit._norm_reply` maps per-aim labels with `_aim_key` ("Aim 1: …", "1", "Specific Aim
+  II"), falls back to order when the counts match, and logs invalid classes.
 - The overlap status is reported only when `overlap/overlap.json` is newer than
   `similar/similar_grants.json` (so a `--no-overlap` run does not show an old result).
 - PO fit = mean of the Matchmaker share (count ÷ top officer's count, column from
@@ -208,8 +218,20 @@ ncbi (top level): email null, api_key_env NCBI_API_KEY (the key is read only fro
   318/318 jobs. 3 officer summaries, 71 reviewers (GCAT + GHD). GCAT 0.80 / GHD 0.77 (good
   fit), recommended GCAT, overlap PASS. PO fit: Gilchrist 1.00, Chadwick 0.43, Pazin 0.32.
   Top pair Gilchrist × GCAT 0.64.
-- Not yet run with the real LLM (qwen3.8:27b on Arc). That is the open server item in
-  `docs/CHECKLIST.md`.
+- **First server run (2026-12-18, Arc, qwen3.8:27b, `config/specific_aims.pdf` = the
+  HPV-HNSCC APOBEC3A neoantigen aims, 2 aims).** Preflight: env rebuilt (bs4/lxml were
+  missing), pytest 147 passed / 9 skipped, `doctor` all OK.
+  - Smoke test (CLI, 1 section, 1 meeting, 40 reviewers): 1 h 25 min.
+  - Full Snakemake run (CONC, CNBT, CIC; 3 meetings; 220 reviewers): 1,329 jobs, 7 h 32 min.
+    Matches 156 high / 40 medium / 2 low / 22 not found. Rerun: no-op.
+  - Fit: 177 outside / 34 peripheral / 8 adjacent / 0 core / 1 unknown. Top sweet-spot pair:
+    Zhong Chen × CIC.
+  - Findings and fixes (2026-12-19):
+    (B1) after the CLI smoke test, Snakemake kept the 1-section outputs, because CLI-made
+    files have no Snakemake metadata, so `params` changes are not seen. Fixed with settings
+    stamps.
+    The fit classes were too harsh; the member-fit prompt was revised and per-aim matching
+    made tolerant. Round 2 of the server check is in `docs/AGENT_BRIEF_server_run.md` §9.
 
 ## Testing and e2e setup (this cloud container; paths are lost when it is reclaimed)
 
@@ -277,10 +299,9 @@ ncbi (top level): email null, api_key_env NCBI_API_KEY (the key is read only fro
 
 ## What is next
 
-- Run S1–S4 on Arc with qwen3.8:27b (`docs/CHECKLIST.md`, server steps; the step-by-step
-  brief for the server agent is `docs/AGENT_BRIEF_server_run.md`). Things to read
-  closely there: whether the member-fit classes look sensible on real summaries, whether the
-  LLM aims split is needed for aims pages without "Aim N" headings, and the section-fit text.
+- Round 2 on Arc (`docs/AGENT_BRIEF_server_run.md` §9): rerun only the fit with the
+  revised prompt and compare the class counts, coverage and sweet spot with round 1.
+  Then decide on the weights.
 - The weights (`fit.embed_weight`, `SECTION_WEIGHTS`, `CLASS_SCORE`) are first guesses;
   tune them after a real run.
 - SEP rosters remain out of scope (no standing roster or CSR page).

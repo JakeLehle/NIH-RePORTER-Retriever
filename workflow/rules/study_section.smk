@@ -42,6 +42,27 @@ SS_SWEET = (SS_FIT and MATCHMAKER and SUMMARIZE and bool(SS["sweet_spot"].get("e
 SS_SWEET_HTML = SS_DIR / "sweet_spot.html"
 
 
+def ss_stamp(stage):
+    """Input for a stage's rule: the settings it should run with (studysection.settings_stamp)."""
+    text = None
+    if stage == "similar":
+        aims = SS.get("aims")
+        if not aims or not Path(aims).exists():
+            return []
+        try:
+            text = read_document(aims)
+        except Exception:                  # the rule itself reports an unreadable aims file
+            return []
+    return [ss_mod.settings_stamp(SS, SS_DIR, stage, text)]
+
+
+def ss_prompt(block, key="prompt"):
+    """A prompt file as a rule input, so editing the prompt reruns the rule (the LLM caches
+    are keyed on the prompt text, so an unchanged prompt costs nothing)."""
+    p = ss_mod.resolve_prompt(SS[block].get(key))
+    return [p] if p.exists() else []
+
+
 def ss_targets(wildcards=None):
     if not SS_ROSTERS:
         return [SS_SECTIONS]
@@ -81,6 +102,7 @@ rule study_section:
 rule ss_similar:
     input:
         aims=SS.get("aims") or "STUDY_SECTION_AIMS_FILE_NOT_SET",
+        stamp=ss_stamp("similar"),
     output:
         similar=SS_DIR / "similar" / "similar_grants.json",
         text=SS_DIR / "similar" / "aims_extracted.txt",
@@ -123,6 +145,7 @@ rule ss_sections:
     input:
         similar=SS_DIR / "similar" / "similar_grants.json",
         overlap=[SS_DIR / "overlap" / "overlap.json"] if SS_OVERLAP else [],
+        stamp=ss_stamp("sections"),
     output:
         ranking=SS_DIR / "sections" / "sections.json",
         table=SS_DIR / "sections" / "section_ranking.csv",
@@ -143,6 +166,7 @@ rule ss_sections:
 checkpoint ss_rosters:
     input:
         ranking=SS_DIR / "sections" / "sections.json",
+        stamp=ss_stamp("roster"),
     output:
         members=SS_DIR / "rosters" / "members.json",
         report=SS_DIR / "rosters" / "rosters.md",
@@ -162,6 +186,7 @@ checkpoint ss_rosters:
 rule ss_member:
     input:
         roster=SS_DIR / "rosters" / "members.json",
+        stamp=ss_stamp("members"),
     output:
         record=SS_DIR / "members" / "{rvid}" / "member.json",
         pubs=SS_DIR / "members" / "{rvid}" / "pubs.json",
@@ -384,6 +409,7 @@ rule ss_atlas_build:
 rule ss_aims:
     input:
         text=SS_DIR / "similar" / "aims_extracted.txt",
+        prompt=ss_prompt("fit", "aims_prompt"),
     output:
         SS_DIR / "fit" / "aims.json",
     params:
@@ -403,7 +429,8 @@ rule ss_aims:
 
 
 def ss_fit_inputs(wildcards):
-    d = {"aims": SS_DIR / "fit" / "aims.json", "summary": SS_DIR / "summaries" / f"{wildcards.rvid}.json"}
+    d = {"aims": SS_DIR / "fit" / "aims.json", "summary": SS_DIR / "summaries" / f"{wildcards.rvid}.json",
+         "prompt": ss_prompt("fit")}
     if SS_ATLAS:
         d["atlas"] = SS_ATLAS_BUILD
     return d
@@ -434,6 +461,7 @@ rule ss_section_fit:
         fits=lambda wc: expand(SS_DIR / "fit" / "members" / "{rvid}.json", rvid=ss_member_keys()),
         roster=SS_DIR / "rosters" / "members.json",
         overlap=[SS_DIR / "overlap" / "overlap.json"] if SS_OVERLAP else [],
+        prompt=ss_prompt("fit", "section_prompt"),
     output:
         SS_SECTION_FIT,
         SS_DIR / "fit" / "section_fit.md",
@@ -455,7 +483,8 @@ rule ss_section_fit:
 
 def ss_sweet_inputs(wildcards):
     d = {"fit": SS_SECTION_FIT, "officers": MM_DIR / "program_officers.tsv",
-         "summaries": [OUT / "summaries" / f"{p}.json" for p in atlas_portfolios()]}
+         "summaries": [OUT / "summaries" / f"{p}.json" for p in atlas_portfolios()],
+         "prompt": ss_prompt("sweet_spot")}
     if ATLAS and atlas_portfolios():
         d["atlas"] = OUT / "atlas_added" / "build.json"
     return d

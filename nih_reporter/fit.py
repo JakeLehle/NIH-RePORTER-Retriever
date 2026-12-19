@@ -162,14 +162,31 @@ def anchor_table(atlas_path: str | Path | None) -> dict[str, dict[str, float]]:
     return {str(r.key): {"rho": float(r.rho), "cosine": float(r.cosine)} for r in df.itertuples()}
 
 
+def _aim_key(label: Any) -> str:
+    """'Aim 1', 'Aim 1: Map ...', 'Specific Aim I', '1' -> '1' / 'i'; else the lowercased label."""
+    t = str(label).strip().lower()
+    m = re.search(r"\baim\s*([0-9]+|[ivx]+)\b", t) or re.fullmatch(r"([0-9]+|[ivx]+)[.):]?", t)
+    return m.group(1) if m else t
+
+
 def _norm_reply(raw: dict[str, Any], aim_ids: list[str]) -> dict[str, Any]:
     cls = str(raw.get("class") or "").strip().lower()
-    cls = cls if cls in CLASSES else "peripheral"
-    per = {}
-    for x in raw.get("per_aim") or []:
-        if isinstance(x, dict) and x.get("aim"):
-            lv = str(x.get("level") or "none").lower()
-            per[str(x["aim"]).strip()] = {"level": lv if lv in LEVELS else "none", "why": str(x.get("why") or "")}
+    if cls not in CLASSES:
+        log.warning("Member fit: class %r is not one of %s; using peripheral", raw.get("class"), CLASSES)
+        cls = "peripheral"
+    entries = [x for x in raw.get("per_aim") or [] if isinstance(x, dict)]
+    by_key = {_aim_key(a): a for a in aim_ids}
+    per: dict[str, dict[str, str]] = {}
+    for i, x in enumerate(entries):
+        aim = by_key.get(_aim_key(x.get("aim", "")))
+        if aim is None and len(entries) == len(aim_ids):      # unlabelled, but one entry per aim
+            aim = aim_ids[i]
+        if aim is None or aim in per:
+            continue
+        lv = str(x.get("level") or "none").strip().lower()
+        per[aim] = {"level": lv if lv in LEVELS else "none", "why": str(x.get("why") or "")}
+    if entries and not per:
+        log.warning("Member fit: per-aim entries %s match none of %s", [x.get("aim") for x in entries], aim_ids)
 
     def lst(k, n):
         v = raw.get(k) or []

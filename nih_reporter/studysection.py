@@ -26,6 +26,7 @@ Used by ``nih-reporter studysection`` and by the Snakemake rules in
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import logging
 from pathlib import Path
@@ -253,7 +254,44 @@ def resolve_prompt(path: str | None) -> Path:
     return p
 
 
+# Settings each stage was last run with, one small file per stage under <out>/.settings/.
+# The CLI and the Snakemake rules both write them, and only when the content changes, and
+# the rules take them as inputs: a changed setting makes the stamp newer than the stage's
+# outputs, so Snakemake reruns the stage even when the outputs were made by the CLI (which
+# leaves no Snakemake metadata, so `params` changes alone are not seen).
+STAMPED = {"similar": ("similar",), "sections": ("sections",), "roster": ("roster",),
+           "members": ("members", "ncbi")}
+
+
+def stage_settings(ss: dict[str, Any], stage: str, text: str | None = None) -> dict[str, Any]:
+    d: dict[str, Any] = {k: ss.get(k) for k in STAMPED[stage]}
+    if stage == "similar":
+        d["aims_sha256"] = hashlib.sha256((text or "").encode()).hexdigest() if text is not None else None
+    return d
+
+
+def settings_stamp(ss: dict[str, Any], out: str | Path, stage: str, text: str | None = None) -> Path:
+    """Write <out>/.settings/<stage>.json if its content differs; return the path.
+
+    A changed stamp gets the current time (the stage is out of date). A stamp written for
+    the first time is dated 1970, so outputs made before stamps existed are adopted
+    instead of all being redone."""
+    import os
+
+    p = Path(out) / ".settings" / f"{stage}.json"
+    body = json.dumps(stage_settings(ss, stage, text), sort_keys=True, indent=1, default=str) + "\n"
+    if p.exists() and p.read_text() == body:
+        return p
+    new = not p.exists()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(body)
+    if new:
+        os.utime(p, (0, 0))
+    return p
+
+
 def run_similar(text: str, ss: dict[str, Any], out: Path, client=None, api_client=None) -> dict[str, Any]:
+    settings_stamp(ss, out, "similar", text)
     s = ss["similar"]
     return find_similar(text, out / "similar", limit=int(s["limit"]), recent_fy=int(s["recent_fy"]),
                         activity_codes=s.get("activity_codes") or [], active_only=bool(s.get("active_only", True)),
@@ -271,6 +309,7 @@ def run_overlap(similar: dict[str, Any], text: str, ss: dict[str, Any], out: Pat
 
 def run_sections(similar: dict[str, Any], ss: dict[str, Any], out: Path,
                  overlap_result: dict[str, Any] | None = None, session=None) -> dict[str, Any]:
+    settings_stamp(ss, out, "sections")
     s = ss["sections"]
     index = sec.fetch_csr_index(out / "sections" / "csr_index.json", float(s.get("cache_days", 30)),
                                 url=s.get("csr_index_url") or sec.CSR_INDEX_URL, session=session)
@@ -286,6 +325,7 @@ def run_sections(similar: dict[str, Any], ss: dict[str, Any], out: Path,
 def run_rosters(ranking: dict[str, Any], ss: dict[str, Any], out: Path, session=None) -> dict[str, Any]:
     from .rosters import fetch_rosters
 
+    settings_stamp(ss, out, "roster")
     r = ss["roster"]
     return fetch_rosters(ranking, out / "rosters", meetings=int(r["meetings"]), cache_days=float(r["cache_days"]),
                          session=session)
@@ -295,6 +335,7 @@ def run_member(member: dict[str, Any], ss: dict[str, Any], out: Path, api_client
                force: bool = False) -> dict[str, Any]:
     from .members import process_member
 
+    settings_stamp(ss, out, "members")
     return process_member(member, ss, out, api_client=api_client, eutils=eutils, api_cfg=ss.get("api"),
                           force=force)
 
