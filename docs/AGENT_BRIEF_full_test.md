@@ -1,4 +1,4 @@
-# Agent brief: full end-to-end test of the pipeline (HPV-HNSCC aims), after PR #16
+# Agent brief: full end-to-end test of the pipeline (HPV-HNSCC aims), after PR #17
 
 You are an agent working on the UTSA Arc cluster in the user's (Jake's) clone of
 `JakeLehle/NIH-RePORTER-Retriever`. Your job: run the **whole** pipeline from scratch on
@@ -14,6 +14,12 @@ modify it.
 
 Background: `docs/AGENT_BRIEF_server_run.md` (the first run: what each check means, §6),
 `README.md`, `docs/STATUS_study_section.md`.
+
+**Step 0, before anything else: pull the updated repository** (§3). This run needs code
+that arrived with PR #17: the `ACTION=run` mode and private Ollama port in
+`workflow/slurm/refresh.sbatch`, and `workflow/scripts/compare_fit.py`. It also needs PR #16
+(the fixes from the first run). If the checks in §3 fail after the pull, stop and report;
+don't run the pipeline on older code.
 
 ---
 
@@ -60,11 +66,36 @@ And the changes merged since the first server run (PRs #16 and the one before it
 
 ## 3. Preflight
 
+### 3a. Pull the updated repository from GitHub
+
 ```bash
 cd /work/sdz852/WORKING/NIH-RePORTER-Retriever
-git status            # local edits? note them; don't discard them
-git checkout main && git pull
-git log --oneline -1  # must include the merge of PR #16 (220a91d) or later
+git status --short       # local edits? write them down; don't discard them
+git stash list           # the user's earlier stash may be here; leave it alone
+git checkout main
+git pull origin main     # brings in PRs #16 and #17
+git log --oneline -5     # expect "Merge pull request #17" (and #16 below it)
+```
+
+If `git checkout` or `git pull` refuses because of local changes to tracked files, don't
+`reset`, `stash` or delete them. Report the files and stop: they are the user's. If `main`
+has local commits that aren't on GitHub, `git pull` merges them; note that in the report.
+
+Confirm that the new code arrived. All four lines must print `ok`:
+
+```bash
+git log --oneline origin/main | grep -qE "pull request #17|\(#17\)" && echo ok   # PR #17 merged
+grep -q 'ACTION="${ACTION:-refresh}"' workflow/slurm/refresh.sbatch && echo ok
+test -f workflow/scripts/compare_fit.py && echo ok
+test -f nih_reporter/fit.py && grep -q "def _aim_key" nih_reporter/fit.py && echo ok   # PR #16 fixes
+```
+
+If any of them prints nothing, the merge isn't on GitHub yet, or the pull failed. Stop and
+report; don't continue on older code.
+
+### 3b. Environment and node
+
+```bash
 export PATH=/work/sdz852/.conda/envs/nih-reporter/bin:$PATH     # or: conda activate nih-reporter
 python -c "import bs4, lxml, networkx, playwright; print('ok')"  # no new packages since the last rebuild
 python -m pytest -q   # 158 tests, no failures (some skip on Arc; last time 147 passed + 9 skipped of 156)
