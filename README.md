@@ -532,6 +532,15 @@ Ollama binary, model stores) are overridable variables, and their defaults are f
 `scrontab`, cron on a login node, and cron or systemd timers for machines without SLURM are
 all in **[docs/scheduling.md](docs/scheduling.md)**.
 
+**With `study_section.enabled: true` the refresh also redoes the study-section run.** It
+re-queries the similar grants and re-reads rosters and reviewers once their cache
+(30 days) has expired, and every reviewer with new papers gets a new synthesis and card.
+For about 220 reviewers that can take several hours, longer than the script's
+`#SBATCH --time=04:00:00`. Raise `--time` (check the partition's limit with
+`sinfo -p <partition> -o "%l"`), or give the refresh a config with
+`study_section.enabled: false` and refresh the study sections separately when you need them.
+Don't start another run on the same output folder while a refresh is running.
+
 ## Officer network (atlas)
 
 The pipeline keeps a growing **atlas** of program officers (`atlas/` in the project, set by

@@ -232,6 +232,19 @@ ncbi (top level): email null, api_key_env NCBI_API_KEY (the key is read only fro
     stamps.
     The fit classes were too harsh; the member-fit prompt was revised and per-aim matching
     made tolerant. Round 2 of the server check is in `docs/AGENT_BRIEF_server_run.md` §9.
+  - Per section (core/adjacent/peripheral/outside):
+    - CIC 0/4/19/30, score 0.52;
+    - CONC 0/4/13/76, score 0.51;
+    - CNBT 0/0/3/71, score 0.15.
+
+    All three verdicts were "poor fit". Most similar grants were reviewed in NCI-J, SEPs or
+    DSR rather than in standing sections, so part of the skew is the section choice, not
+    only the prompt. CNBT (brain tumours) is the control for over-generosity in round 2.
+  - Also from the report:
+    - 11 of 220 syntheses cited invented PMIDs (flagged by the checker).
+    - network.html is 40 MB with 220 reviewers; deck.pdf is 79 MB.
+    - CLIP cut the image style off long prompts; the style now comes first.
+    - The monthly refresh now includes study sections and can exceed the 4 h sbatch.
 
 ## Testing and e2e setup (this cloud container; paths are lost when it is reclaimed)
 

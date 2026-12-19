@@ -77,7 +77,7 @@ def test_illustrate_draws_caches_and_unloads(tmp_path, ollama):
     assert all((out / e["path"]).exists() for e in man.values())
     assert json.loads((out / "images" / "manifest.json").read_text()) == man
     assert len(_unloads()) == 1                                    # Ollama freed the GPU once
-    assert "editorial scientific illustration" in be.drawn[0]      # style appended
+    assert be.drawn[0].startswith("clean editorial scientific illustration")   # style first (CLIP cuts at 77 tokens)
     FakeOllama.calls = []
     be2 = CountingBackend(illustrate.image_config(FAKE))
     assert illustrate.illustrate_cards(paths, out, FAKE, client, backend=be2) == man

@@ -18,7 +18,8 @@ decisions), `docs/CHECKLIST.md` (server steps per phase).
 ## 1. What is new and has never run on the server
 
 Phases S1–S4 were built and tested in a cloud sandbox with a **fake LLM**, real NIH data,
-and 156 passing unit tests. Nothing below has run with `qwen3.8:27b` on Arc yet. The PO
+and 156 passing unit tests. The first run with `qwen3.8:27b` on Arc was on 2026-12-18
+(baseline in §6, round-2 steps in §9). The PO
 mode (Matchmaker → officer summaries → cards → officer atlas → refresh) already ran on the
 server and is not the focus.
 
@@ -85,14 +86,18 @@ git log --oneline -3
    `conda env remove -n nih-reporter && CONDA_OVERRIDE_CUDA=12.9 conda env create -f environment.yml`
    (the override is needed on a login node without a GPU), then `nih-reporter setup`.
    The package is installed editable (`-e .`), so `git pull` updates the code without a rebuild.
-2. **Tests**: `python -m pytest -q` → expect **156 passed** (a few may skip). Any failure:
-   stop and report it.
+2. **Tests**: `python -m pytest -q` → expect no failures. 158 tests after the 2026-12-19
+   fixes; on Arc some are skipped (the first run had 147 passed + 9 skipped of 156), which is
+   fine. Any failure: stop and report it.
 3. **A GPU node**: partition `gpu2v100`, account `sdz852`, `--gres=gpu:1 --ntasks=1`
    (the partition rejects `--mem`). Check the partition's time limit (`sinfo -p gpu2v100
    -o "%l"`): a full run can take most of a day (see §5), and the stock `refresh.sbatch`
    asks for only 4 h.
-4. **Ollama on that node**: the GPU binary is in `/work/sdz852/.conda/envs/agentic-arc/bin`
-   (the conda-forge `ollama` is CPU-only).
+4. **Ollama on that node, started by you**: the GPU binary is in
+   `/work/sdz852/.conda/envs/agentic-arc/bin` (the conda-forge `ollama` is CPU-only). Don't
+   borrow the Ollama of a running `nih-refresh` job: it is stopped when that job ends, and a
+   refresh writes to the same `results_mm/`. Check with `squeue -u $USER -n nih-refresh -t RUNNING`;
+   if one is running on this folder, wait for it to finish.
    ```bash
    export OLLAMA_MODELS=/work/sdz852/ollama/models
    /work/sdz852/.conda/envs/agentic-arc/bin/ollama serve > logs/ollama-$SLURM_JOB_ID.log 2>&1 &
@@ -146,6 +151,9 @@ nih-reporter run config/config_matchmaker.yaml --target study_section -n --profi
 nih-reporter run config/config_matchmaker.yaml --target study_section --profile profiles/server 2>&1 | tee logs/ss_full.log
 ```
 
+- Run it where it survives for 8+ hours: inside an `sbatch` job with enough `--time`, or
+  `tmux`/`screen` on the node. In the first server run, a `nohup` attempt died silently after
+  "Select jobs to execute..." and left a lock.
 - Always pass `--profile profiles/server`. It sets `rerun-triggers: [mtime, params, input]`,
   so a `git pull` does not redo the PO summaries, and `keep-going: true`, so one failed
   reviewer does not stop the rest.
@@ -208,11 +216,23 @@ the user's HPV-associated head and neck cancer project (APOBEC3A, neoantigens) w
 `config/specific_aims.txt`, which the sandbox used. They do not apply to the server run.)
 
 Baseline from the first server run (2026-12-18), on that PDF:
-- Selected sections: CONC, CNBT, CIC. 220 reviewers; matches 156 high / 40 medium / 2 low,
-  22 not found, 0 ambiguous.
-- Fit classes (first member-fit prompt): 177 outside / 34 peripheral / 8 adjacent / 0 core /
-  1 unknown. This was judged too harsh, and the prompt was revised (§9).
-- Sweet spot: top pair Zhong Chen × CIC.
+- S1: 500 similar projects, 441 in the FY2023–27 pool, 395 with a section. Overlap WARN:
+  1 partial (R01DE027750, HPV-HNSCC neoantigens), 9 none. Top of the ranking: CONC (CSR
+  standing), NCI-J (not current CSR), ZRG1-F09C-Z (CSR SEP), DSR (not current CSR),
+  ZCA1-RPRB-6 (institute SEP). So most similar grants were reviewed outside the standing
+  sections; the 3 standing sections selected were CONC, CNBT, CIC.
+- S2: 220 people; 196 matched (156 high, 40 medium), 2 ambiguous (low), 22 not found.
+- S3: 220 summaries; 11 with invented PMIDs flagged by the checker (5%).
+- S4: 2 aims by headings. Classes (first member-fit prompt), core / adjacent / peripheral / outside:
+  - CIC: 0 / 4 / 19 / 30; section score 0.52; 1 of 2 aims covered.
+  - CONC: 0 / 4 / 13 / 76; score 0.51; 1 of 2 aims covered.
+  - CNBT: 0 / 0 / 3 / 71; score 0.15; 0 of 2 aims covered.
+
+  All three verdicts were "poor fit". In total: 177 outside / 34 peripheral / 8 adjacent /
+  0 core / 1 unknown.
+- Sweet spot: PO fit Zhong Chen 1.00, Wendy Wang 0.53, Leah Hubbard 0.47, Min-Kyung Song
+  0.45, Connie Sommers 0.28, Svetlana Kotliarova 0.20, Purevdorj Olkhanud 0.14. Top pair:
+  Zhong Chen × CIC (0.39).
 
 ### S1
 - `similar/aims_extracted.txt`: is the aims text complete and readable (no page numbers
@@ -335,18 +355,27 @@ What changed (on `main` after the PR that follows the first server run):
 - **Per-aim matching** (`fit._norm_reply`). Labels like "Aim 1: …", "1" or "Specific Aim
   II" now match their aim; before, they silently became "none". Invalid classes are logged.
 - **Prompts are rule inputs.** Editing an S4 prompt reruns only the S4 jobs that use it.
+- **Card images: the style now comes first in the image prompt.** CLIP reads only 77
+  tokens, so on long scene prompts the style was the part being cut (the "77-token
+  truncation" warnings). Existing images are kept (the cache key is unchanged); only new
+  images use the new order. The warnings can still appear: what's cut now is the end of the
+  scene description.
+- **Monthly refresh**: with `study_section.enabled: true` it also redoes the study-section
+  run, which can exceed the 4 h in `refresh.sbatch` (`docs/scheduling.md`). This is a
+  decision for the user; don't change the sbatch file.
 
 Steps:
 1. Save the first run's fit for comparison:
    `cp -r results_mm/study_section/fit results_mm/study_section/fit_round1`
    `cp results_mm/study_section/sweet_spot.{md,json} results_mm/study_section/fit_round1/`
-2. `git pull` (on `main`), then `python -m pytest -q` (expect 158 passed; a few may skip).
+2. `git pull` (on `main`), then `python -m pytest -q` (158 tests, no failures; some skip on Arc).
 3. Ollama up on a GPU node (§3), then a dry run:
    `nih-reporter run config/config_matchmaker.yaml --target study_section -n --profile profiles/server`.
    Expect about 220 `ss_fit` + `ss_section_fit` + `ss_sweetspot` and **nothing upstream**
    (no `ss_similar`, `ss_sections`, `ss_rosters`, `ss_member` or `ss_summary`). If upstream
    jobs appear, stop and report the dry-run job table.
-4. Run it (same command without `-n`). About 220 fit calls; expect roughly 1–3 h.
+4. Run it (same command without `-n`; inside `sbatch` or `tmux`, with your own Ollama, §3).
+   About 220 fit calls; expect roughly 1–3 h.
 5. Compare `fit_round1/section_fit.md` with the new `fit/section_fit.md`:
    - class counts;
    - aims covered per section;
@@ -356,5 +385,10 @@ Steps:
    Pick 5 reviewers whose class changed and read their `per_aim[].why`: is the new class
    right? Is anyone now "core" or "adjacent" without a real basis in their summary
    (over-generous is as bad as too harsh)?
+
+   **Control: CNBT** (brain tumours and neuroimmunology) should stay mostly "outside" for
+   these HPV-HNSCC aims. If many CNBT reviewers move to "adjacent" or "core", the new prompt
+   is too generous; report that, with examples. CIC and CONC are where real movement is
+   expected (immunology and head-and-neck oncology reviewers).
 6. Add a "Round 2" section to `logs/server_run_report.md` with these comparisons.
 

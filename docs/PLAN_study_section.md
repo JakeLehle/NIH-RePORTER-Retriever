@@ -274,3 +274,9 @@ New:
 
   158 tests pass. Round 2 (rerun the fit only, compare) is in
   `docs/AGENT_BRIEF_server_run.md` §9.
+- 2026-12-19: report review. Further details from the first run:
+  - Most similar grants were reviewed outside the standing sections (NCI-J, SEPs, DSR).
+    All three selected sections got "poor fit"; CNBT (0/0/3/71) is the control for round 2.
+  - The image style is now placed before the scene prompt, because CLIP cut it at 77 tokens.
+  - The monthly refresh now includes the study-section run, which can exceed the 4 h
+    sbatch (documented; the user decides).
