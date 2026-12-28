@@ -15,8 +15,8 @@ is in `docs/PLAN_study_section.md` (decisions §2, phases §6, progress log §10
 - Repo `JakeLehle/NIH-RePORTER-Retriever`. Work branch: `claude/nih-grants-portfolio-scraper-qa9bku`.
   The user merges PRs into `main` himself. After a merge, fast-forward the branch to
   `origin/main` before the next phase.
-- Tests: 158 pass (`test_study_section.py` 14, `_s2.py` 20, `_s3.py` 12, `_s4.py` 12, plus
-  the earlier PO-mode suites).
+- Tests: 163 pass (`test_study_section.py` 14, `_s2.py` 20, `_s3.py` 12, `_s4.py` 12,
+  `test_networks.py` 5, plus the earlier PO-mode suites).
 
 ## Pipeline, end to end
 
@@ -57,12 +57,14 @@ members/members.md, members.tsv, unresolved.csv          (S2)
 grants/rv_<key>.json                                     (S2; standard grant-file format, query_type "reviewer")
 summaries/rv_<key>.json|md, summaries/cache/             (S3)
 cards/rv_<key>.json|_front.png|_back.png|.pdf, deck.pptx|pdf, cards/cache/   (S3)
-atlas/atlas.sqlite, network.html, build/*.tsv|build.json (S3; build/anchor_similarity.tsv = aims vs each reviewer)
+atlas/atlas.sqlite, network.html, build/*.tsv|build.json (S3; build/anchor_similarity.tsv = aims vs each reviewer,
+                                                          build/reviewer_history.tsv = added / roster dates / status)
 atlas_added/rv_<key>.json, build.json                    (S3, Snakemake markers)
 fit/aims.json                                            (S4; method, aims[{id,title,summary}], text, embedding)
 fit/members/rv_<key>.json, fit/cache/                    (S4; one fit per reviewer, LLM replies cached)
 fit/section_fit.json|md, member_fit.json|csv             (S4; recommended section, coverage, verdicts)
 sweet_spot.json|md|html, sweet_spot_cache/               (S4; PO × section matrix, scatter, advice)
+../networks.html                                         (<output_dir>/networks.html: officer | reviewer tabs)
 ```
 
 ## Entry points
@@ -204,6 +206,25 @@ ncbi (top level): email null, api_key_env NCBI_API_KEY (the key is read only fro
 - Refresh: `refresh.snapshot(..., ss_dir=)` stores reviewers per section and the section
   scores; `roster_changes` reports joined / left / role changes and a changed recommendation.
 
+- Reviewer history (2026-12-28): the reviewer store keeps everyone across runs. Tables
+  `roster_seen` (per person × section: role, first/last seen, last meeting, `current`) and
+  `retired`. `atlas.update_reviewer_history(path, members.json, retire)` runs before every
+  reviewer build (Snakemake `ss_atlas_build` takes `rosters/members.json` as input; the CLI
+  `run_reviewer_atlas` too): `record_roster` marks the latest roster (standing = roster
+  read date, temporary = latest meeting date) and un-retires returning people; `retire`
+  drops people not on the latest roster after `study_section.atlas.retire.temporary_days`
+  (365) / `standing_days` (null = keep). People with no roster rows (added before this)
+  count as temporary, last seen = `officers.last_updated`. `officer_table` leaves retired
+  people out (`include_retired=True` to keep them), so builds, the anchor table and fit
+  never see them. Former members (not on the latest roster, not retired) are faded nodes
+  with a "Former" toggle. The fit percentiles are over the current members' fits, so
+  former members don't move them.
+- `<output_dir>/networks.html` (rule `networks_page`, `viewer.render_combined`, CLI
+  `nih-reporter atlas networks`): each network page is embedded whole as a JSON string
+  (`<` as `\u003c`) and opened in an `iframe` via `srcdoc` the first time its tab is
+  clicked, with `<base href>` set to the page's own folder so links resolve. `#officers` /
+  `#reviewers` in the URL picks the tab.
+
 ## Live results so far (real data; fake LLM for the LLM steps)
 
 - S1: 500 similar → 437 in the FY2023–27 pool → 412 with a section. Top sections: GHD 10%,
@@ -245,6 +266,15 @@ ncbi (top level): email null, api_key_env NCBI_API_KEY (the key is read only fro
     - network.html is 40 MB with 220 reviewers; deck.pdf is 79 MB.
     - CLIP cut the image style off long prompts; the style now comes first.
     - The monthly refresh now includes study sections and can exceed the 4 h sbatch.
+
+- **Full test (Arc job 914223, `results_fulltest/`, from scratch).** 1,412/1,412
+  steps in 11:59:49 (11 s under 12 h); rerun a no-op. 9 officer portfolios (round 1
+  had 7). Classes 143 peripheral / 70 outside / 6 adjacent / 0 core / 1 unknown;
+  `compare_fit`: 109 of 220 changed (107 outside → peripheral, 2 adjacent → peripheral).
+  Recommended CIC 0.523 (possible fit); CONC 0.481, CNBT 0.21 (poor). Not reported: the
+  per-section CNBT control, the spot checks, the `Member fit:` warning count and the timed
+  refresh. The user noticed the officer network was "lost": it was still in
+  `atlas_fulltest/network.html`, apart from the reviewer one, which led to `networks.html`.
 
 ## Testing and e2e setup (this cloud container; paths are lost when it is reclaimed)
 
@@ -311,6 +341,10 @@ ncbi (top level): email null, api_key_env NCBI_API_KEY (the key is read only fro
   5. Report, and ask whether to watch the PR.
 
 ## What is next
+
+- The reviewer history and `networks.html` (2026-12-28) need a server run: check
+  `<output_dir>/networks.html` opens with both tabs, and `atlas/build/reviewer_history.tsv`
+  after a refresh (the first build with this code records everyone as on the latest roster).
 
 - Full end-to-end test on Arc (`docs/AGENT_BRIEF_full_test.md`): everything from scratch in
   `results_fulltest/` + `atlas_fulltest/` with a private Ollama on port 11435, via

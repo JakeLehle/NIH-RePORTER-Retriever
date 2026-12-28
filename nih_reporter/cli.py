@@ -562,6 +562,66 @@ def atlas_remove(po_key, config_yaml, atlas_path):
     click.echo(f"Removed {po_key}. Rebuild the network with: nih-reporter atlas build")
 
 
+@atlas_group.command("networks", help="Write {output_dir}/networks.html: the officer network and the "
+                                      "study-section reviewer network as tabs on one page (the pipeline "
+                                      "writes it too).")
+@click.option("--config", "config_yaml", default="config/config.yaml", show_default=True)
+@click.option("--officers", "officer_path", help="Officer atlas folder [default: atlas.path].")
+@click.option("--reviewers", "reviewer_path",
+              help="Reviewer atlas folder [default: <study_section>/atlas when study_section is enabled].")
+@click.option("--out", "out_path", help="Output file [default: {output_dir}/networks.html].")
+@click.option("--open/--no-open", "open_it", default=False, help="Open it in a browser.")
+def atlas_networks(config_yaml, officer_path, reviewer_path, out_path, open_it):
+    import webbrowser
+
+    from . import studysection
+    from .viewer import network_tabs, render_combined
+
+    cfg = yaml.safe_load(Path(config_yaml).read_text()) or {} if Path(config_yaml).exists() else {}
+    if not officer_path and (cfg.get("atlas") or {}).get("enabled", True):
+        officer_path = (cfg.get("atlas") or {}).get("path") or "atlas"
+    if not reviewer_path and (cfg.get("study_section") or {}).get("enabled"):
+        reviewer_path = studysection.atlas_settings(cfg)["path"]
+    tabs = [t for t in network_tabs(officer_path, reviewer_path) if Path(t["page"]).exists()]
+    if not tabs:
+        raise click.ClickException("No network.html found (officer atlas: %s; reviewer atlas: %s). Build them "
+                                   "first (nih-reporter run, or nih-reporter atlas build)." % (officer_path, reviewer_path))
+    out = Path(out_path or Path(cfg.get("output_dir", "results")) / "networks.html")
+    render_combined(out, tabs)
+    click.echo(f"{out} ({', '.join(t['kind'].replace('_', ' ') for t in tabs)})")
+    if open_it:
+        try:
+            webbrowser.open(out.resolve().as_uri())
+        except Exception:
+            pass
+
+
+@atlas_group.command("history", help="Reviewer atlas: when each reviewer was added and last seen on a "
+                                     "roster, and who is former or retired (study_section.atlas.retire).")
+@_with_atlas_opts
+@click.option("--tsv", "tsv_path", type=click.Path(dir_okay=False), help="Also write the table here.")
+def atlas_history(config_yaml, atlas_path, tsv_path):
+    from .atlas import Atlas
+
+    if not atlas_path:
+        cfg = yaml.safe_load(Path(config_yaml).read_text()) or {} if Path(config_yaml).exists() else {}
+        from . import studysection
+        atlas_path = studysection.atlas_settings(cfg)["path"]
+    if not (Path(atlas_path) / "atlas.sqlite").exists():
+        raise click.ClickException(f"No reviewer atlas at {atlas_path}")
+    with Atlas(atlas_path) as store:
+        df = store.history()
+    if df.empty:
+        click.echo(f"The atlas at {atlas_path} is empty.")
+        return
+    if tsv_path:
+        df.to_csv(tsv_path, sep="\t", index=False)
+    counts = df["status"].value_counts().to_dict()
+    click.echo(df[["name", "status", "roles", "sections", "added", "last_on_roster", "retired_at"]]
+               .fillna("").to_string(index=False))
+    click.echo("\n" + ", ".join(f"{v} {k}" for k, v in counts.items()))
+
+
 @atlas_group.command("view", help="Open network.html in a browser (or print its path).")
 @_with_atlas_opts
 def atlas_view(config_yaml, atlas_path):

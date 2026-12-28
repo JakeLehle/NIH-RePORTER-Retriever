@@ -79,9 +79,12 @@ study_section:
     prompt: workflow/prompts/reviewer_synthesis.txt
     card_prompt: workflow/prompts/reviewer_flashcard.txt
   atlas:                      # reviewer network; embedding model, top_k etc. come from the atlas block
-    path: null                # null = <study_section>/atlas (one per run; never mixed with officers)
+    path: null                # null = <output_dir>/study_section/atlas (one per application; never mixed with officers)
     anchor: true              # show your aims as a node linked to the most similar reviewers
     anchor_top_k: 5
+    retire:                   # reviewers stay in the network across runs; drop the ones gone too long
+      temporary_days: 365     # temporary member not on a roster (no meeting) for this many days
+      standing_days: null     # former standing member not on a roster for this many days (null = keep)
   fit:                        # S4: how the aims fit each reviewer and section (local LLM + embeddings)
     enabled: null             # null = same as the reviewer steps
     embed_weight: 0.4         # member fit = 0.4 x embedding percentile + 0.6 x LLM class

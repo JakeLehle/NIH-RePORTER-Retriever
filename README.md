@@ -36,7 +36,8 @@ Ollama models, and images from a local image model.
    into `cards/deck.pptx` for click-through review.
 5. Every officer is added to the **officer atlas**, which links officers with similar
    portfolios and groups them into named modules: open `atlas/network.html` and click
-   around.
+   around. `results/networks.html` holds the same network on one tab and, with
+   study-section mode on, the reviewer network on a second tab.
 6. A monthly **refresh** keeps it all current and tells you what changed.
 7. **Study-section mode** takes the same aims, checks them for overlap with similar funded
    grants, ranks the study sections that reviewed those grants
@@ -581,6 +582,15 @@ number of grants, line width = similarity. Click an officer to see **their flash
 to jump). Also: search, a module filter and legend, a similarity slider that hides weaker
 links, a heatmap of the full matrix grouped by module, and a module list.
 
+**Both networks on one page.** Each run also writes `<output_dir>/networks.html`, with a
+tab for the program officers and one for the study-section reviewers (when study-section
+mode is on). Each tab is the full viewer described here, so the file is about as large as
+the two `network.html` files together. It is rebuilt whenever either network is, and
+`nih-reporter atlas networks --config CONFIG [--open]` rebuilds it by hand (`--officers`
+and `--reviewers` take other atlas folders). The officer atlas is shared across
+projects, so if another project's run has rebuilt it since, rerun that command to update
+this page.
+
 **Growing it.** The atlas is incremental: a new summary of an officer adds a version and
 embeds only grants that weren't embedded before; unchanged officers cost nothing.
 Officers from different runs (different aims pages, searches, refreshes) all go into
@@ -689,9 +699,23 @@ What it does:
    their closest colleagues, and the LLM names the modules. Your aims are embedded with
    the same model and drawn as a star linked to the `atlas.anchor_top_k` (5) most similar
    reviewers; click the star for the full ranking (`build/anchor_similarity.tsv`). Nodes
-   can be coloured by module or by study section. The store is kept per run
-   (`study_section/atlas/`) and never mixed with officers; set `study_section.atlas.path`
-   to collect reviewers from several runs in one network.
+   can be coloured by module or by study section. The store is kept per application
+   (`<output_dir>/study_section/atlas/`, so use one `output_dir` per aims page) and never
+   mixed with officers; set `study_section.atlas.path` to collect reviewers from several
+   runs in one network.
+
+   **The network grows across runs.** Reruns and refreshes add new reviewers and keep the
+   ones already there. Each build notes who is on the latest roster and when each person
+   was seen: standing members on the day the roster was read, temporary members on the
+   date of their latest meeting. People no longer on a roster stay as **former members**
+   (faded nodes, which a "Former" box in the header hides) until they are retired:
+   temporary members after `study_section.atlas.retire.temporary_days` (365) without a
+   meeting, former standing members after `standing_days` (null = never). Retired people
+   leave the network but stay in the store, and come back if they reappear on a roster.
+   `atlas/build/reviewer_history.tsv` (and `nih-reporter atlas history --config CONFIG`)
+   lists everyone: when they were added, their first and last roster dates, roles and
+   status (on latest roster / former / retired). The card panel shows the same dates.
+   Members added before this was in place count as temporary, last seen when last added.
 
    The reviewer steps need Ollama. They run when `study_section.reviewers.enabled` is true,
    or when it is left `null` and `summarize.enabled` is true; `--members-only` skips them.
@@ -756,7 +780,7 @@ Outputs (`<output_dir>/study_section/`): `similar/similar_grants.json` (all 500,
 `members/<rv_key>/member.json` + `pubs.json`, `members/members.md` + `members.tsv` +
 `unresolved.csv`, `grants/rv_<name>.json`, `summaries/rv_<name>.json` + `.md`,
 `cards/rv_<name>*` + `deck.pptx` / `deck.pdf`, `atlas/network.html` +
-`atlas/build/*.tsv`, `fit/aims.json` + `fit/members/rv_<name>.json` + `member_fit.csv` /
+`atlas/build/*.tsv` (incl. `reviewer_history.tsv`), `fit/aims.json` + `fit/members/rv_<name>.json` + `member_fit.csv` /
 `.json` + `section_fit.md` / `.json`, and `sweet_spot.html` / `.md` / `.json`. Pages, rosters and reviewers are cached
 for 30 days (`roster.cache_days`, `members.cache_days`); a reviewer is redone sooner when
 their override or the year settings change.
@@ -787,6 +811,8 @@ nodes).
 | `nih-reporter cards SUMMARIES [--images/--no-images] [--no-deck]` | Flashcards + deck from summaries |
 | `nih-reporter illustrate CARDS_DIR [--force]` | (Re)draw card illustrations, re-render cards + deck |
 | `nih-reporter atlas add SUMMARIES` / `build` / `list` / `remove KEY` / `view` | The officer atlas and `network.html` |
+| `nih-reporter atlas networks --config CONFIG [--open]` | `<output_dir>/networks.html`: officer and reviewer networks as tabs |
+| `nih-reporter atlas history --config CONFIG [--tsv FILE]` | Reviewer network: when each reviewer was added and last on a roster, former / retired |
 | `nih-reporter models [--config]` | Ollama models installed, and the one the config uses |
 | `nih-reporter setup [--images]` | One-time checks: Chromium for cards; with `--images`, PyTorch/CUDA + image model |
 
@@ -864,6 +890,7 @@ workflow/Snakefile      [matchmaker checkpoint] → query_spec → fetch_query �
                         → check_grant_files → summarize_portfolio
                         → card_content → [card_images] → card_render → card_deck
                         → atlas_add (per officer) → atlas_build
+                        → networks_page (officer + reviewer networks as tabs)
                         (+ flatten_query, build_database, reports)
 workflow/rules/study_section.smk   ss_similar → ss_overlap → ss_sections → [ss_rosters checkpoint]
                         → ss_member (per reviewer) → ss_members (if study_section.enabled)
@@ -891,7 +918,8 @@ nih_reporter/
   browser.py            headless Chromium inside the conda env (install on demand, checks)
   atlas.py              officer (or reviewer) atlas: SQLite store, embeddings, similarity, modules,
                         aims anchor node, build
-  viewer.py             self-contained network.html (templates/network.html, assets/js/vis-network)
+  viewer.py             self-contained network.html (templates/network.html, assets/js/vis-network),
+                        and networks.html with both networks as tabs (templates/networks.html)
   refresh.py            refresh snapshots, "what changed" diff and report (incl. roster changes)
   similar.py            study-section mode: similar funded grants + their latest competing review
   overlap.py            overlap screen: embeddings + LLM side-by-side, PASS/WARN/STOP

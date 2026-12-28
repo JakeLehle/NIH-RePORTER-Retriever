@@ -18,6 +18,7 @@ Phase 2 - summarisation with a local LLM (Ollama), if summarize.enabled:
 Officer atlas, if atlas.enabled (needs summaries; uses cards when present):
     summaries/po_*.json -> atlas_added/{po}.json (embeds into the shared atlas at atlas.path)
     -> atlas_added/build.json + {atlas.path}/network.html, {atlas.path}/build/*.tsv
+    -> networks.html: the officer and reviewer networks as tabs on one page
 
 Flashcards, if cards.enabled (needs summaries):
     summaries/{portfolio}.json -> cards/{portfolio}.json -> cards/{portfolio}_front.png,
@@ -223,6 +224,7 @@ rule all:
         card_targets,
         atlas_targets,
         lambda wc: ss_targets() if SS_ENABLED else [],
+        lambda wc: networks_targets(),
 
 
 # Phase 1 only (no LLM):  snakemake ... retrieve
@@ -573,3 +575,37 @@ rule atlas_build:
 
 if SS_ENABLED:
     include: "rules/study_section.smk"
+
+
+# Both networks on one page, as tabs: {output_dir}/networks.html (officers | reviewers).
+# Each network also keeps its own page ({atlas.path}/network.html, <study_section>/atlas/network.html).
+def networks_inputs(wildcards=None):
+    d = {}
+    if ATLAS and atlas_portfolios():
+        d["officers"] = OUT / "atlas_added" / "build.json"
+    if SS_ENABLED and globals().get("SS_ATLAS"):
+        d["reviewers"] = globals()["SS_ATLAS_BUILD"]
+    return d
+
+
+def networks_targets(wildcards=None):
+    return [OUT / "networks.html"] if networks_inputs() else []
+
+
+rule networks_page:
+    input:
+        unpack(networks_inputs),
+    output:
+        OUT / "networks.html",
+    log:
+        OUT / "logs" / "networks.log",
+    run:
+        h = log_to(log[0])
+        try:
+            from nih_reporter import viewer as nrviewer
+
+            tabs = nrviewer.network_tabs(ATLAS_PATH if hasattr(input, "officers") else None,
+                                         globals()["SS_ATLAS_CFG"]["path"] if hasattr(input, "reviewers") else None)
+            nrviewer.render_combined(output[0], tabs)
+        finally:
+            release(h)

@@ -43,10 +43,17 @@ def _money(x: Any) -> str:
 
 def _facts(m: dict[str, Any], kind: str) -> list[dict[str, Any]]:
     if kind == "reviewer":
-        info = m.get("info") or {}
-        return [{"v": m.get("n_grants") or 0, "label": "NIH grants as PI"},
-                {"v": info.get("n_papers") or 0, "label": "papers, last years"},
-                {"v": ", ".join(info.get("sections") or []) or "n/a", "label": "study sections"}]
+        info, ro = m.get("info") or {}, m.get("roster") or {}
+        out = [{"v": m.get("n_grants") or 0, "label": "NIH grants as PI"},
+               {"v": info.get("n_papers") or 0, "label": "papers, last years"},
+               {"v": ", ".join(ro.get("sections") or info.get("sections") or []) or "n/a",
+                "label": "study sections"},
+               {"v": (m.get("first_seen") or "")[:10] or "n/a", "label": "added to this network"}]
+        if ro:
+            out.append({"v": ro.get("last_seen") or "n/a",
+                        "label": "last on a roster" + (" (latest)" if ro.get("on_latest_roster") else "")})
+            out.append({"v": ", ".join(ro.get("roles") or []) or "n/a", "label": "role"})
+        return out
     return [{"v": m.get("n_grants") or 0, "label": "active grants"},
             {"v": _money(m.get("total_award")), "label": "latest fiscal year"},
             {"v": (m.get("retrieved_at") or "")[:10], "label": "data retrieved"}]
@@ -88,6 +95,8 @@ def render_viewer(out_path: str | Path, meta: list[dict[str, Any]], keys: list[s
             "retrieved_at": m.get("retrieved_at"), "module": assignment[m["po_key"]],
             "group": (info.get("sections") or [None])[0], "groups": info.get("sections") or [],
             "role_line": info.get("role_line"), "facts": _facts(m, kind),
+            "former": kind == "reviewer" and bool(m.get("roster")) and not m["roster"].get("on_latest_roster"),
+            "last_seen": (m.get("roster") or {}).get("last_seen"),
             "summary_md": _rel(m.get("summary_md"), out_path.parent),
             "front_html": card_fragment(card, "front") if card else _placeholder(m["name"], "front"),
             "back_html": card_fragment(card, "back") if card else _placeholder(m["name"], "back"),
@@ -107,7 +116,8 @@ def render_viewer(out_path: str | Path, meta: list[dict[str, Any]], keys: list[s
                 "Add officers from other aims pages or searches with `nih-reporter atlas add`.")
     elif kind == "reviewer":
         note = ("Rosters are public and shown here only to understand the reviewers' science. NIH policy: "
-                "do not contact study-section members about an application.")
+                "do not contact study-section members about an application. Faded nodes are former members: "
+                "not on the latest roster, kept until study_section.atlas.retire drops them.")
     groups = sorted({g for n in nodes for g in n["groups"]})
     data = {
         "nodes": nodes,
@@ -136,3 +146,67 @@ def render_viewer(out_path: str | Path, meta: list[dict[str, Any]], keys: list[s
         page = page.replace(key, value, 1)
     out_path.write_text(page, encoding="utf-8")
     return out_path
+
+
+COMBINED_TEMPLATE = Path(__file__).resolve().parent / "templates" / "networks.html"
+TAB_LABELS = {"program_officer": ("officers", "Program officers"),
+              "reviewer": ("reviewers", "Study-section reviewers")}
+
+
+def _tab_meta(build: dict[str, Any] | None, kind: str) -> str:
+    if not build:
+        return ""
+    noun = "reviewers" if kind == "reviewer" else "officers"
+    bits = [f"{build.get('n_officers', 0)} {noun}", f"{build.get('n_modules', 0)} modules"]
+    h = build.get("history") or {}
+    if h.get("former") or h.get("retired"):
+        bits.append(f"{h.get('former', 0)} former, {h.get('retired', 0)} retired")
+    if build.get("built_at"):
+        bits.append("built " + str(build["built_at"])[:10])
+    return " · ".join(bits)
+
+
+def render_combined(out_path: str | Path, tabs: list[dict[str, Any]],
+                    title: str = "Program officer and study-section reviewer networks") -> Path:
+    """One HTML file with several network pages as tabs, e.g. the officer atlas and the
+    reviewer network of a study-section run. ``tabs``: [{"page": .../network.html,
+    "kind": "program_officer" | "reviewer", "build": build.json (optional), "label": ...}].
+    Each page is embedded whole (it stays self-contained) and opened in a frame, with links
+    resolved from where the page was built. Missing pages are skipped."""
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    meta, blocks = [], []
+    for t in tabs:
+        page = Path(t["page"])
+        if not page.exists():
+            continue
+        kind = t.get("kind") or "program_officer"
+        tid, label = TAB_LABELS.get(kind, (kind, kind))
+        build = t.get("build")
+        if build and not isinstance(build, dict):
+            build = json.loads(Path(build).read_text()) if Path(build).exists() else None
+        html_text = page.read_text(encoding="utf-8")
+        base = _rel(str(page.parent.resolve()), out_path.parent.resolve()) or "."
+        html_text = html_text.replace("<head>", f'<head>\n<base href="{html.escape(base.rstrip("/") + "/")}">', 1)
+        n = (build or {}).get("n_officers")
+        i = len(meta)
+        meta.append({"id": t.get("id") or tid, "label": (t.get("label") or label) + (f" ({n})" if n else ""),
+                     "meta": _tab_meta(build, kind)})
+        # "<" as \u003c keeps the embedded page from closing (or confusing) this <script> block
+        blocks.append(f'<script type="application/json" id="page-{i}">'
+                      + json.dumps(html_text, ensure_ascii=False).replace("<", "\\u003c") + "</script>")
+    page = COMBINED_TEMPLATE.read_text(encoding="utf-8").replace("__TITLE__", html.escape(title))
+    page = page.replace("__TABS__", json.dumps(meta, ensure_ascii=False).replace("<", "\\u003c"), 1)
+    page = page.replace("__PAGES__", "\n".join(blocks), 1)
+    out_path.write_text(page, encoding="utf-8")
+    return out_path
+
+
+def network_tabs(officer_atlas: str | Path | None, reviewer_atlas: str | Path | None) -> list[dict[str, Any]]:
+    """Tabs for ``render_combined`` from an officer atlas folder and a reviewer atlas folder."""
+    tabs = []
+    for path, kind in ((officer_atlas, "program_officer"), (reviewer_atlas, "reviewer")):
+        if path:
+            p = Path(path)
+            tabs.append({"page": p / "network.html", "kind": kind, "build": p / "build" / "build.json"})
+    return tabs

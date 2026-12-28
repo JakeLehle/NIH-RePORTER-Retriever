@@ -219,10 +219,16 @@ server's A/B test found reasoning output ("thinking") was the main cost.
 - [ ] **Decide:** the monthly refresh (`refresh.sbatch`, 4 h) now redoes the study-section
       run too (`study_section.enabled: true`): raise `--time`, or refresh with a config that
       has `study_section.enabled: false` (`docs/scheduling.md`).
-- [ ] **On the server, full test:** `docs/AGENT_BRIEF_full_test.md`. The whole pipeline from
-      scratch in `results_fulltest/` (own atlas, own Ollama on port 11435, about 10–11 h),
-      then a rerun no-op, a timed refresh, and the S4 comparison with round 1
-      (`workflow/scripts/compare_fit.py`).
+- [x] **On the server, full test:** `docs/AGENT_BRIEF_full_test.md`. 1,412/1,412 steps in
+      11:59:49, rerun a no-op, CIC recommended (0.523); 107 reviewers moved outside →
+      peripheral. The timed refresh was not run.
+- [x] Both networks on one page: `<output_dir>/networks.html` (officers | reviewers tabs);
+      `nih-reporter atlas networks`.
+- [x] Reviewer network kept across runs with dates: added, first/last on a roster, former
+      members faded; temporary members retired after 365 days without a meeting
+      (`study_section.atlas.retire`); `atlas/build/reviewer_history.tsv`,
+      `nih-reporter atlas history`.
+- [ ] On the server: check `networks.html` and `reviewer_history.tsv` after the next run.
 
 ### Later: speed and upkeep
 - [ ] Decide if the summary time is worth it once quality is graded.

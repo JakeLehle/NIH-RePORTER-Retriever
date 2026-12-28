@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
+<style>
+html,body{margin:0;height:100%;background:#f8fafc;font-family:Inter,"Helvetica Neue",Arial,sans-serif;font-size:14px}
+body{display:flex;flex-direction:column}
+nav{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px 14px;background:#0f172a;color:#f8fafc}
+nav b{font-size:15px;margin-right:12px}
+nav button{font:inherit;border:1px solid #334155;background:#1e293b;color:#e2e8f0;padding:6px 14px;border-radius:8px;cursor:pointer}
+nav button:hover{border-color:#64748b}
+nav button.on{background:#2563eb;border-color:#2563eb;color:#fff}
+nav .meta{margin-left:auto;color:#94a3b8;font-size:12px}
+main{flex:1;min-height:0;position:relative}
+main iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:#f8fafc;visibility:hidden}
+main iframe.on{visibility:visible}
+.empty{padding:40px;color:#64748b;text-align:center}
+</style>
+</head>
+<body>
+<nav id="nav"><b>__TITLE__</b><span class="meta" id="meta"></span></nav>
+<main id="main"></main>
+__PAGES__
+<script>
+// Each tab is a full, self-contained network page (stored above as a JSON string) shown in
+// its own frame, made the first time the tab is opened. Links inside resolve from this file.
+var TABS = __TABS__;
+var nav = document.getElementById("nav"), main = document.getElementById("main"), frames = {};
+function show(i){
+  if(!frames[i]){
+    var f = document.createElement("iframe");
+    f.title = TABS[i].label;
+    f.srcdoc = JSON.parse(document.getElementById("page-" + i).textContent);
+    main.appendChild(f); frames[i] = f;
+  }
+  Object.keys(frames).forEach(function(k){ frames[k].classList.toggle("on", String(k) === String(i)); });
+  nav.querySelectorAll("button").forEach(function(b){ b.classList.toggle("on", b.dataset.i === String(i)); });
+  document.getElementById("meta").textContent = TABS[i].meta || "";
+  if(history.replaceState) history.replaceState(null, "", "#" + TABS[i].id);
+}
+TABS.forEach(function(t, i){
+  var b = document.createElement("button"); b.dataset.i = i; b.textContent = t.label; b.title = t.meta || "";
+  b.onclick = function(){ show(i); };
+  nav.insertBefore(b, document.getElementById("meta"));
+});
+if(!TABS.length){ main.innerHTML = '<div class="empty">No networks have been built yet.</div>'; }
+else {
+  var want = location.hash.slice(1), start = 0;
+  TABS.forEach(function(t, i){ if(t.id === want) start = i; });
+  show(start);
+}
+</script>
+</body>
+</html>
