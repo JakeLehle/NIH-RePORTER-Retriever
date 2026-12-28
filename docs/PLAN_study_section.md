@@ -284,3 +284,9 @@ New:
   on the HPV-HNSCC aims in `results_fulltest/`, compared with round 1),
   `workflow/scripts/compare_fit.py`, and `refresh.sbatch` `ACTION=run` + a private Ollama port
   via `OLLAMA_URL`.
+- 2026-12-28: full test reviewed (1,412 steps, 11:59:49; CIC 0.523). Added
+  `<output_dir>/networks.html` with the officer and reviewer networks as tabs
+  (`networks_page` rule, `nih-reporter atlas networks`), and reviewer history in the
+  reviewer store: roster dates per person, former members shown faded, temporary members
+  retired after `study_section.atlas.retire.temporary_days` (365) unseen,
+  `build/reviewer_history.tsv`, `nih-reporter atlas history`. 163 tests pass.

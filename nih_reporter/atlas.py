@@ -22,6 +22,14 @@ a separate atlas folder; one store never mixes the two). A reviewer's texts are 
 digests plus their recent papers (title + abstract), and ``entity_info`` keeps their study
 sections for colouring. ``build(..., anchor=...)`` adds a fixed node, e.g. your aims, linked
 to the people most similar to it; it is not part of the modules.
+
+Reviewer stores keep everyone seen across runs, with dates (``roster_seen``): ``officers.first_seen``
+is when a person was added, and each roster run (``record_roster``) notes who is on the latest
+roster and when they were last seen (standing members: the day the roster was read; temporary
+members: their latest meeting). People no longer on a roster stay in the network as "former"
+members until ``retire`` drops them (temporary members after ``temporary_days`` unseen, 365 by
+default; standing members after ``standing_days``, kept by default). Retired people stay in the
+store (``retired``) and come back if they reappear on a roster.
 """
 
 from __future__ import annotations
@@ -30,7 +38,7 @@ import hashlib
 import json
 import logging
 import sqlite3
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -65,6 +73,11 @@ CREATE TABLE IF NOT EXISTS entity_info(
   po_key TEXT PRIMARY KEY, info_json TEXT);
 CREATE TABLE IF NOT EXISTS builds(
   build_id INTEGER PRIMARY KEY AUTOINCREMENT, built_at TEXT, params_json TEXT, modules_json TEXT);
+CREATE TABLE IF NOT EXISTS roster_seen(
+  po_key TEXT, section TEXT, role TEXT, first_seen TEXT, last_seen TEXT, last_meeting TEXT,
+  term_end INTEGER, current INTEGER, PRIMARY KEY(po_key, section));
+CREATE TABLE IF NOT EXISTS retired(
+  po_key TEXT PRIMARY KEY, retired_at TEXT, last_seen TEXT, role TEXT, reason TEXT);
 """
 
 DEFAULTS = {"path": "atlas", "embed_model": "nomic-embed-text", "synthesis_weight": 0.25,
@@ -73,6 +86,8 @@ DEFAULTS = {"path": "atlas", "embed_model": "nomic-embed-text", "synthesis_weigh
 MAX_SYNTHESIS_CHARS = 6000
 MAX_PAPER_CHARS = 1500
 PREFIX = {"program_officer": "po_", "reviewer": "rv_"}
+RETIRE_DEFAULTS = {"temporary_days": 365, "standing_days": None}
+STANDING_ROLES = ("standing", "chair")
 MODULE_PROMPTS = {"program_officer": "module_name.txt", "reviewer": "reviewer_module_name.txt"}
 
 
@@ -113,6 +128,17 @@ def digest_text(d: dict[str, Any]) -> str:
 
 def config(cfg: dict[str, Any] | None) -> dict[str, Any]:
     return {**DEFAULTS, **{k: v for k, v in (cfg or {}).items() if v is not None or k == "min_rho"}}
+
+
+def update_reviewer_history(atlas_path: str | Path, members: dict[str, Any],
+                            retire_cfg: dict[str, Any] | None = None, today: str | None = None) -> dict[str, Any]:
+    """Record the latest roster in a reviewer store, then retire people unseen for too long
+    (``study_section.atlas.retire``). Call before ``build``."""
+    r = {**RETIRE_DEFAULTS, **(retire_cfg or {})}
+    with Atlas(atlas_path) as store:
+        n = store.record_roster(members)
+        gone = store.retire(r["temporary_days"], r["standing_days"], today=today)
+    return {"on_roster": n, "retired_now": gone}
 
 
 # ------------------------------------------------------------------ store
@@ -326,6 +352,8 @@ class Atlas:
         self.con.execute(f"DELETE FROM officer_vectors WHERE version_id IN ({q})", vids)
         self.con.execute(f"DELETE FROM grants WHERE version_id IN ({q})", vids)
         self.con.execute("DELETE FROM entity_info WHERE po_key=?", (po_key,))
+        self.con.execute("DELETE FROM roster_seen WHERE po_key=?", (po_key,))
+        self.con.execute("DELETE FROM retired WHERE po_key=?", (po_key,))
         self.con.execute("DELETE FROM versions WHERE po_key=?", (po_key,))
         self.con.execute("DELETE FROM officers WHERE po_key=?", (po_key,))
         self.con.commit()
@@ -334,8 +362,10 @@ class Atlas:
     def last_build(self) -> sqlite3.Row | None:
         return self.con.execute("SELECT * FROM builds ORDER BY build_id DESC LIMIT 1").fetchone()
 
-    def officer_table(self, cfg: dict[str, Any]) -> tuple[list[dict[str, Any]], np.ndarray]:
-        """Latest version of every officer that has a vector for the configured model/weight."""
+    def officer_table(self, cfg: dict[str, Any], include_retired: bool = False
+                      ) -> tuple[list[dict[str, Any]], np.ndarray]:
+        """Latest version of every officer that has a vector for the configured model/weight
+        (retired reviewers left out). ``m["roster"]`` holds a reviewer's roster dates."""
         cfg = config(cfg)
         rows = self.con.execute(
             "SELECT o.*, v.n_grants, v.total_award, v.card_json, v.summary_md, v.retrieved_at, "
@@ -343,13 +373,120 @@ class Atlas:
             "JOIN versions v ON v.version_id=o.latest_version "
             "JOIN officer_vectors ov ON ov.version_id=v.version_id AND ov.model=? AND ov.synthesis_weight=? "
             "LEFT JOIN entity_info ei ON ei.po_key=o.po_key "
+            + ("" if include_retired else "WHERE o.po_key NOT IN (SELECT po_key FROM retired) ") +
             "ORDER BY o.name", (cfg["embed_model"], float(cfg["synthesis_weight"]))).fetchall()
         meta = [dict(r) for r in rows]
         vecs = np.array([_from_blob(r["vector"]) for r in rows]) if rows else np.zeros((0, 0))
+        seen = self.roster_summary()
         for m in meta:
             m.pop("vector", None)
             m["info"] = json.loads(m.pop("info_json") or "null") or {}
+            m["roster"] = seen.get(m["po_key"])
         return meta, vecs
+
+    # ---- reviewer roster history
+
+    def record_roster(self, members: dict[str, Any], seen_at: str | None = None) -> int:
+        """Note who is on the latest roster (``rosters/members.json``) and when they were seen:
+        standing members on the day the roster was read, temporary members on their latest
+        meeting. Anyone back on a roster is no longer retired. Returns the number of people."""
+        seen_at = (seen_at or members.get("generated_at") or _now())[:10]
+        cur = self.con.cursor()
+        cur.execute("UPDATE roster_seen SET current=0")
+        keys = []
+        for p in members.get("members") or []:
+            key = str(p["key"]).removeprefix(PREFIX["reviewer"])
+            keys.append(key)
+            for s in p.get("sections") or [{"section": None, "role": p.get("role")}]:
+                dates = sorted(d[:10] for d in s.get("meetings") or [] if d)
+                standing = bool(s.get("standing")) or s.get("role") in STANDING_ROLES
+                when = seen_at if standing or not dates else dates[-1]
+                sec = s.get("section") or ""
+                row = cur.execute("SELECT first_seen, last_seen, last_meeting FROM roster_seen "
+                                  "WHERE po_key=? AND section=?", (key, sec)).fetchone()
+                first = min(x for x in [row and row["first_seen"], dates[0] if dates else None, when] if x)
+                last = max(x for x in [row and row["last_seen"], when] if x)
+                last_mt = max((x for x in [row and row["last_meeting"], dates[-1] if dates else None] if x),
+                              default=None)
+                cur.execute("INSERT OR REPLACE INTO roster_seen VALUES(?,?,?,?,?,?,?,1)",
+                            (key, sec, s.get("role"), first, last, last_mt, s.get("term_end")))
+        if keys:
+            q = ",".join("?" * len(keys))
+            cur.execute(f"DELETE FROM retired WHERE po_key IN ({q})", keys)
+        self.con.commit()
+        return len(keys)
+
+    def roster_summary(self) -> dict[str, dict[str, Any]]:
+        """po_key -> first/last seen on a roster, roles, sections and whether on the latest roster."""
+        out: dict[str, dict[str, Any]] = {}
+        for r in self.con.execute("SELECT * FROM roster_seen ORDER BY po_key, section"):
+            d = out.setdefault(r["po_key"], {"first_seen": r["first_seen"], "last_seen": r["last_seen"],
+                                             "last_meeting": None, "roles": [], "sections": [],
+                                             "standing": False, "on_latest_roster": False})
+            d["first_seen"] = min(d["first_seen"], r["first_seen"])
+            d["last_seen"] = max(d["last_seen"], r["last_seen"])
+            if r["last_meeting"]:
+                d["last_meeting"] = max(d["last_meeting"] or "", r["last_meeting"])
+            if r["role"] and r["role"] not in d["roles"]:
+                d["roles"].append(r["role"])
+            if r["section"]:
+                d["sections"].append(r["section"])
+            d["standing"] = d["standing"] or r["role"] in STANDING_ROLES
+            d["on_latest_roster"] = d["on_latest_roster"] or bool(r["current"])
+        return out
+
+    def retire(self, temporary_days: int | None = 365, standing_days: int | None = None,
+               today: str | date | None = None) -> list[dict[str, Any]]:
+        """Drop people who have not been on a roster for a while from the network (they stay
+        in the store). Temporary members: ``temporary_days`` since their last meeting; members
+        who were ever standing: ``standing_days`` since the last roster listing them (None =
+        never). People added before roster dates were kept count as temporary, seen when last
+        added. Nobody on the latest roster is retired. Returns the people retired now."""
+        today = date.fromisoformat(str(today)[:10]) if today else datetime.now(timezone.utc).date()
+        seen = self.roster_summary()
+        done = {r[0] for r in self.con.execute("SELECT po_key FROM retired")}
+        out = []
+        for r in self.con.execute("SELECT po_key, name, last_updated FROM officers").fetchall():
+            k = r["po_key"]
+            s = seen.get(k) or {"last_seen": (r["last_updated"] or "")[:10], "standing": False,
+                                "on_latest_roster": False, "roles": []}
+            if k in done or s["on_latest_roster"] or not s["last_seen"]:
+                continue
+            limit = standing_days if s["standing"] else temporary_days
+            days = (today - date.fromisoformat(s["last_seen"])).days
+            if limit is None or days <= int(limit):
+                continue
+            role = "standing" if s["standing"] else "temporary"
+            reason = f"{role} member, not on a roster for {days} days (limit {int(limit)})"
+            self.con.execute("INSERT OR REPLACE INTO retired VALUES(?,?,?,?,?)",
+                             (k, today.isoformat(), s["last_seen"], role, reason))
+            out.append({"po_key": k, "name": r["name"], "last_seen": s["last_seen"], "role": role,
+                        "reason": reason})
+        self.con.commit()
+        for x in out:
+            log.info("Reviewer network: retired %s (%s)", x["name"], x["reason"])
+        return out
+
+    def history(self) -> pd.DataFrame:
+        """Everyone in a reviewer store: when added, first/last seen on a roster, status."""
+        seen = self.roster_summary()
+        retired = {r["po_key"]: dict(r) for r in self.con.execute("SELECT * FROM retired")}
+        rows = []
+        for r in self.con.execute("SELECT po_key, name, institute, first_seen, last_updated FROM officers "
+                                  "ORDER BY name"):
+            s = seen.get(r["po_key"]) or {}
+            rt = retired.get(r["po_key"])
+            status = "retired" if rt else "on latest roster" if s.get("on_latest_roster") else "former"
+            rows.append({"po_key": r["po_key"], "name": r["name"], "institution": r["institute"],
+                         "status": status, "roles": ", ".join(s.get("roles") or []),
+                         "sections": ", ".join(s.get("sections") or []),
+                         "added": (r["first_seen"] or "")[:10], "updated": (r["last_updated"] or "")[:10],
+                         "first_on_roster": s.get("first_seen"), "last_on_roster": s.get("last_seen"),
+                         "last_meeting": s.get("last_meeting"),
+                         "retired_at": rt["retired_at"] if rt else None, "retired_reason": rt["reason"] if rt else None})
+        return pd.DataFrame(rows, columns=["po_key", "name", "institution", "status", "roles", "sections", "added",
+                                           "updated", "first_on_roster", "last_on_roster", "last_meeting",
+                                           "retired_at", "retired_reason"])
 
 
 # ------------------------------------------------------------------ analysis
@@ -567,6 +704,11 @@ def build(atlas_path: str | Path, cfg: dict[str, Any] | None = None, client: Oll
                    "centered": bool(cfg["center"] and len(keys) >= 3),
                    "modules": {str(mid): {**v, "members": sorted(k for k in keys if assignment[k] == mid)}
                                for mid, v in sorted(mod_names.items())}}
+        if kind == "reviewer":
+            hist = atlas.history()
+            hist.to_csv(out / "reviewer_history.tsv", sep="\t", index=False)
+            summary["history"] = {k: int((hist["status"] == k).sum())
+                                  for k in ("on latest roster", "former", "retired")}
         (out / "build.json").write_text(json.dumps(summary, indent=2))
         atlas.con.execute("INSERT INTO builds(built_at, params_json, modules_json) VALUES(?,?,?)",
                           (summary["built_at"], json.dumps(params), json.dumps(assignment)))

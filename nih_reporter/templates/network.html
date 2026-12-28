@@ -76,6 +76,7 @@ __CARD_CSS__
   <input type="search" id="search" list="names" placeholder="Find…">
   <datalist id="names"></datalist>
   <label>Module <select id="modsel"><option value="">All</option></select></label>
+  <label id="formerwrap" style="display:none" title="Reviewers not on the latest roster (faded)">Former <input type="checkbox" id="formerchk" checked></label>
   <label id="colorwrap" style="display:none">Colour <select id="colorsel"><option value="module">by module</option><option value="group">by study section</option></select></label>
   <label>Min similarity <input type="range" id="thr" step="0.01"><span id="thrv"></span></label>
   <div class="tabs"><button data-tab="net-tab" class="on">Network</button><button data-tab="heat-tab">Heatmap</button><button data-tab="mod-tab">Modules</button></div>
@@ -101,6 +102,9 @@ var GPALETTE = ["#0f766e","#b45309","#4338ca","#be123c","#15803d","#0369a1","#7e
 function groupColor(g){ var i = GROUPS.indexOf(g); return i < 0 ? "#94a3b8" : GPALETTE[i % GPALETTE.length]; }
 var colorMode = "module";
 function nodeColor(n){ return colorMode === "group" ? groupColor(n.group) : modColor(n.module); }
+function fade(c){ var h = c.replace("#", ""); return "rgba(" + parseInt(h.slice(0,2),16) + "," + parseInt(h.slice(2,4),16) + "," + parseInt(h.slice(4,6),16) + ",.35)"; }
+function former(n){ return n.former ? "\nFormer member: not on the latest roster (last seen " + (n.last_seen || "n/a") + ")" : ""; }
+var NFORMER = DATA.nodes.filter(function(n){ return n.former; }).length;
 var ANCHOR = "__anchor__";
 var PALETTE = ["#2563eb","#0d9488","#db2777","#ea580c","#7c3aed","#65a30d","#0891b2","#b45309",
                "#dc2626","#4f46e5","#059669","#c026d3","#475569","#ca8a04"];
@@ -131,7 +135,7 @@ var nodes = new vis.DataSet(DATA.nodes.map(function(n){
   return {id:n.id, label:n.name, value:Math.max(1,n.n_grants||1), module:n.module,
           x:(startPos[n.id]||{}).x, y:(startPos[n.id]||{}).y,
           color:{background:modColor(n.module), border:"#ffffff", highlight:{background:modColor(n.module), border:"#0f172a"}},
-          title: n.name + " (" + (n.institute||"") + ")\n" + (n.role_line ? n.role_line + "\n" : "") + (n.n_grants||0) + " grants · " + modName(n.module)};
+          title: n.name + " (" + (n.institute||"") + ")\n" + (n.role_line ? n.role_line + "\n" : "") + (n.n_grants||0) + " grants · " + modName(n.module) + former(n)};
 }));
 var ws = DATA.edges.map(function(e){ return e[simKey]; });
 var wmin = ws.length ? Math.min.apply(null, ws) : 0, wmax = ws.length ? Math.max.apply(null, ws) : 1;
@@ -189,6 +193,7 @@ function showPanel(id){
     '<h2>' + esc(n.name) + '</h2>' +
     '<div class="sub">' + esc(n.institute || "") + (n.email ? ' · <a href="mailto:' + esc(n.email) + '">' + esc(n.email) + '</a>' : '') +
     (n.role_line ? '<br>' + esc(n.role_line) : '') +
+    (n.former ? '<br><b>Former member</b>: not on the latest roster (last seen ' + esc(n.last_seen || "n/a") + ')' : '') +
     ' &nbsp;<span class="chip" style="background:' + modColor(n.module) + '" title="' + esc((modById[n.module]||{}).description||"") + '">' + esc(modName(n.module)) + '</span></div>' +
     '<div class="seg"><button data-side="front">Front</button><button data-side="back">Back</button></div>' +
     '<div class="cardwrap" id="cardwrap" title="Click to enlarge"></div>' +
@@ -251,13 +256,15 @@ var thr = document.getElementById("thr");
 thr.min = Math.floor(wmin*100)/100; thr.max = Math.ceil(wmax*100)/100; thr.value = thr.min;
 function applyFilters(){
   var t = parseFloat(thr.value), mod = document.getElementById("modsel").value;
+  var showFormer = document.getElementById("formerchk").checked;
+  function off(n){ return (mod !== "" && String(n.module) !== mod) || (n.former && !showFormer); }
   document.getElementById("thrv").textContent = t.toFixed(2);
-  nodes.update(DATA.nodes.map(function(n){ var c = nodeColor(n);
-    return {id:n.id, hidden: mod !== "" && String(n.module) !== mod,
-            color:{background:c, border:"#ffffff", highlight:{background:c, border:"#0f172a"}}}; }));
+  nodes.update(DATA.nodes.map(function(n){ var c = nodeColor(n), bg = n.former ? fade(c) : c;
+    return {id:n.id, hidden: off(n),
+            color:{background:bg, border:n.former ? c : "#ffffff", highlight:{background:c, border:"#0f172a"}}}; }));
   edges.update(edges.get().map(function(e){
-    if(e.anchor){ return {id:e.id, hidden: mod !== "" && String(byId[e.to].module) !== mod}; }
-    var hideMod = mod !== "" && (String(byId[e.from].module) !== mod || String(byId[e.to].module) !== mod);
+    if(e.anchor){ return {id:e.id, hidden: off(byId[e.to])}; }
+    var hideMod = off(byId[e.from]) || off(byId[e.to]);
     return {id:e.id, hidden: e.w < t - 1e-9 || hideMod};
   }));
   drawLegend();
@@ -267,6 +274,9 @@ var modsel = document.getElementById("modsel");
 DATA.modules.forEach(function(m){ var o = document.createElement("option"); o.value = m.id;
   o.textContent = m.name + " (" + m.members.length + ")"; modsel.appendChild(o); });
 modsel.onchange = applyFilters;
+if(NFORMER){ document.getElementById("formerwrap").style.display = "";
+  document.getElementById("formerwrap").firstChild.textContent = "Former (" + NFORMER + ") ";
+  document.getElementById("formerchk").onchange = applyFilters; }
 var dl = document.getElementById("names");
 DATA.nodes.forEach(function(n){ var o = document.createElement("option"); o.value = n.name; dl.appendChild(o); });
 document.getElementById("search").onchange = function(){

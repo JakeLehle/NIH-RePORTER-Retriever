@@ -341,6 +341,8 @@ rule ss_card_deck:
 
 # Reviewer network: one store per study-section run (study_section.atlas.path to share one),
 # never mixed with the officer atlas. The aims text is embedded as a fixed "Your aims" node.
+# The store keeps reviewers across runs: each build records who is on the latest roster and
+# when, and retires people unseen for longer than study_section.atlas.retire allows.
 def ss_atlas_add_inputs(wildcards):
     d = {"summary": SS_DIR / "summaries" / f"{wildcards.rvid}.json",
          "grant": SS_DIR / "grants" / f"{wildcards.rvid}.json",
@@ -382,6 +384,7 @@ rule ss_atlas_build:
     input:
         added=lambda wc: expand(SS_DIR / "atlas_added" / "{rvid}.json", rvid=ss_member_keys()),
         text=SS_DIR / "similar" / "aims_extracted.txt",
+        roster=SS_DIR / "rosters" / "members.json",
     output:
         SS_ATLAS_BUILD,
     params:
@@ -398,7 +401,11 @@ rule ss_atlas_build:
             text = Path(input.text).read_text() if SS_ATLAS_CFG.get("anchor") else None
             anchor = {"label": "Your aims", "text": text,
                       "description": "Your Specific Aims, embedded with the same model."} if text else None
+            # who is on the latest roster and when; people unseen too long leave the network
+            hist = nratlas.update_reviewer_history(SS_ATLAS_CFG["path"], ss_mod.load_json(input.roster),
+                                                   SS_ATLAS_CFG.get("retire"))
             res = nratlas.build(SS_ATLAS_CFG["path"], SS_ATLAS_CFG, client, anchor=anchor)
+            res["retired_now"] = hist["retired_now"]
             pipeline.write_json(res, output[0])
         finally:
             release(h)

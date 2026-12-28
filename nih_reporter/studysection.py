@@ -54,7 +54,8 @@ DEFAULTS: dict[str, Any] = {
     "reviewers": {"enabled": None, "cards": True, "atlas": True, "max_paper_chars": 18000,
                   "prompt": "workflow/prompts/reviewer_synthesis.txt",
                   "card_prompt": "workflow/prompts/reviewer_flashcard.txt"},
-    "atlas": {"path": None, "anchor": True, "anchor_top_k": 5},
+    "atlas": {"path": None, "anchor": True, "anchor_top_k": 5,
+              "retire": {"temporary_days": 365, "standing_days": None}},
     "fit": {"enabled": None, "embed_weight": 0.4, "prompt": "workflow/prompts/member_fit.txt",
             "section_prompt": "workflow/prompts/section_fit.txt", "aims_prompt": "workflow/prompts/aims_split.txt"},
     "sweet_spot": {"enabled": True, "top_pairs": 3, "po_top": 10, "prompt": "workflow/prompts/sweet_spot.txt"},
@@ -208,8 +209,9 @@ def run_reviewer_card(key: str, out: Path, cfg: dict[str, Any], client=None) -> 
 
 
 def run_reviewer_atlas(keys: list[str], out: Path, cfg: dict[str, Any], client=None,
-                       aims_text: str | None = None, with_cards: bool = True) -> dict[str, Any]:
-    from .atlas import Atlas, build
+                       aims_text: str | None = None, with_cards: bool = True,
+                       roster: dict[str, Any] | None = None) -> dict[str, Any]:
+    from .atlas import Atlas, build, update_reviewer_history
 
     a = atlas_settings(cfg, out)
     with Atlas(a["path"]) as store:
@@ -219,6 +221,10 @@ def run_reviewer_atlas(keys: list[str], out: Path, cfg: dict[str, Any], client=N
                               card_path=card if with_cards and card.exists() else None,
                               image_manifest=out / "cards" / "images" / "manifest.json",
                               pubs_path=out / "members" / k / "pubs.json")
+    if roster is None and (out / "rosters" / "members.json").exists():
+        roster = load_json(out / "rosters" / "members.json")
+    if roster is not None:
+        update_reviewer_history(a["path"], roster, a.get("retire"))
     anchor = {"label": "Your aims", "text": aims_text,
               "description": "Your Specific Aims, embedded with the same model."} if a.get("anchor") and aims_text else None
     return build(a["path"], a, client, anchor=anchor)
@@ -242,8 +248,8 @@ def run_reviewers(roster: dict[str, Any], ss: dict[str, Any], out: Path, cfg: di
         res["cards"] = {"cards": c["cards"], "slides": c.get("slides"),
                         "clamped": sum(1 for f in c["files"] if f.get("clamped"))}
     if r.get("atlas", True) and keys:
-        b = run_reviewer_atlas(keys, out, cfg, client, aims_text, with_cards=r.get("cards", True))
-        res["atlas"] = {k: b.get(k) for k in ("n_officers", "n_edges", "n_modules", "viewer", "anchor")}
+        b = run_reviewer_atlas(keys, out, cfg, client, aims_text, with_cards=r.get("cards", True), roster=roster)
+        res["atlas"] = {k: b.get(k) for k in ("n_officers", "n_edges", "n_modules", "viewer", "anchor", "history")}
     return res
 
 
