@@ -290,3 +290,5 @@ New:
   reviewer store: roster dates per person, former members shown faded, temporary members
   retired after `study_section.atlas.retire.temporary_days` (365) unseen,
   `build/reviewer_history.tsv`, `nih-reporter atlas history`. 163 tests pass.
+- 2026-12-29: `refresh.sbatch` `--time` 4 h → 72 h, so the monthly refresh with study
+  sections on doesn't time out (the user's choice over an officer-only refresh).

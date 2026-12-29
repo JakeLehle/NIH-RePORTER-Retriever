@@ -265,7 +265,8 @@ ncbi (top level): email null, api_key_env NCBI_API_KEY (the key is read only fro
     - 11 of 220 syntheses cited invented PMIDs (flagged by the checker).
     - network.html is 40 MB with 220 reviewers; deck.pdf is 79 MB.
     - CLIP cut the image style off long prompts; the style now comes first.
-    - The monthly refresh now includes study sections and can exceed the 4 h sbatch.
+    - The monthly refresh now includes study sections and could exceed the 4 h sbatch;
+      `refresh.sbatch` asks for 72 h since PR #18.
 
 - **Full test (Arc job 914223, `results_fulltest/`, from scratch).** 1,412/1,412
   steps in 11:59:49 (11 s under 12 h); rerun a no-op. 9 officer portfolios (round 1

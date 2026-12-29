@@ -35,12 +35,16 @@ new awards cluster around council rounds (roughly January, May and August–Sept
 runs the refresh with the server profile (`profiles/server`), and stops Ollama afterwards.
 
 1. Check the `#SBATCH` lines (partition, account, GPU, time). The defaults are for UTSA
-   Arc: `gpu2v100` rejects `--mem`, and `--ntasks=1` is required. **Time:** 4 h covers
-   the officer pipeline. With `study_section.enabled: true` the refresh also redoes the
-   study-section run (similar grants re-queried; rosters, reviewers and syntheses after
-   their 30-day cache), which can take several hours for ~220 reviewers. Raise `--time`
-   within the partition's limit (`sinfo -p gpu2v100 -o "%l"`), or point `CONFIG` at a copy
-   of the config with `study_section.enabled: false`. The script's paths are
+   Arc: `gpu2v100` rejects `--mem`, and `--ntasks=1` is required. **Time:** 72 h. The
+   officer pipeline alone needs well under an hour, but with `study_section.enabled: true`
+   the refresh also redoes the study-section run (similar grants re-queried; rosters,
+   reviewers and syntheses after their 30-day cache), which can take most of a day for
+   ~220 reviewers (a full run from scratch took 12 h). SLURM charges the time used, not
+   the limit, so a high limit costs nothing when the job ends early; it may wait a little
+   longer in the queue, and it must fit the partition's limit (`sinfo -p gpu2v100 -o "%l"`;
+   if sbatch says "Requested time limit is invalid", lower it to that). The self-scheduled
+   monthly jobs take their limit from this line. To keep the refresh short instead, point
+   `CONFIG` at a copy of the config with `study_section.enabled: false`. The script's paths are
    variables you can override, e.g. `sbatch --export=ALL,ENV_BIN=...,OLLAMA_BIN_DIR=... ...`:
 
    | Variable | Default (Arc) | What |
@@ -79,7 +83,7 @@ runs the refresh with the server profile (`profiles/server`), and stops Ollama a
    ```
    ```
    #SCRON --job-name=nih-refresh
-   #SCRON --time=04:00:00
+   #SCRON --time=72:00:00
    #SCRON --gres=gpu:1
    #SCRON --chdir=/work/sdz852/WORKING/NIH-RePORTER-Retriever
    # 03:17 on the 1st of every month

@@ -31,7 +31,9 @@
 #SBATCH --gres=gpu:1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=4
-#SBATCH --time=04:00:00
+#SBATCH --time=72:00:00            # a refresh with study_section on can take most of a day; the
+                                   # job is charged for time used, not this limit. Must be within
+                                   # the partition's limit: sinfo -p gpu2v100 -o "%l"
 #SBATCH --output=logs/refresh-%j.out
 #SBATCH --partition=gpu2v100          # UTSA Arc: V100 GPU partition (rejects --mem)
 #SBATCH --account=sdz852

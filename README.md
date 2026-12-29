@@ -536,10 +536,11 @@ all in **[docs/scheduling.md](docs/scheduling.md)**.
 **With `study_section.enabled: true` the refresh also redoes the study-section run.** It
 re-queries the similar grants and re-reads rosters and reviewers once their cache
 (30 days) has expired, and every reviewer with new papers gets a new synthesis and card.
-For about 220 reviewers that can take several hours, longer than the script's
-`#SBATCH --time=04:00:00`. Raise `--time` (check the partition's limit with
-`sinfo -p <partition> -o "%l"`), or give the refresh a config with
-`study_section.enabled: false` and refresh the study sections separately when you need them.
+For about 220 reviewers that can take several hours (a full run from scratch took 12 h),
+so the script asks for `#SBATCH --time=72:00:00`. The job is charged for the time it uses,
+not the limit; the limit only has to fit the partition (`sinfo -p <partition> -o "%l"`).
+To keep the refresh short instead, give it a config with `study_section.enabled: false`
+and refresh the study sections separately when you need them.
 Don't start another run on the same output folder while a refresh is running.
 
 ## Officer network (atlas)
