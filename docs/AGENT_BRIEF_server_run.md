@@ -94,8 +94,8 @@ git log --oneline -3
    fine. Any failure: stop and report it.
 3. **A GPU node**: partition `gpu2v100`, account `sdz852`, `--gres=gpu:1 --ntasks=1`
    (the partition rejects `--mem`). Check the partition's time limit (`sinfo -p gpu2v100
-   -o "%l"`): a full run can take most of a day (see §5), and the stock `refresh.sbatch`
-   asks for only 4 h.
+   -o "%l"`): a full run can take most of a day (see §5); `refresh.sbatch` asks for 72 h
+   (it was 4 h before PR #18).
 4. **Ollama on that node, started by you**: the GPU binary is in
    `/work/sdz852/.conda/envs/agentic-arc/bin` (the conda-forge `ollama` is CPU-only). Don't
    borrow the Ollama of a running `nih-refresh` job: it is stopped when that job ends, and a
@@ -364,8 +364,8 @@ What changed (on `main` after the PR that follows the first server run):
   images use the new order. The warnings can still appear: what's cut now is the end of the
   scene description.
 - **Monthly refresh**: with `study_section.enabled: true` it also redoes the study-section
-  run, which can exceed the 4 h in `refresh.sbatch` (`docs/scheduling.md`). This is a
-  decision for the user; don't change the sbatch file.
+  run; `refresh.sbatch` now asks for 72 h for that reason (PR #18, `docs/scheduling.md`).
+  Don't change the sbatch file without asking the user.
 
 Steps:
 1. Save the first run's fit for comparison:

@@ -216,9 +216,10 @@ server's A/B test found reasoning output ("thinking") was the main cost.
       7 h 32 min, rerun a no-op. Found: (B1) a CLI run's settings were not seen by Snakemake
       (fixed: settings stamps); fit classes too harsh (177 outside / 0 core; fixed: member-fit
       prompt revised, per-aim matching made tolerant).
-- [ ] **Decide:** the monthly refresh (`refresh.sbatch`, 4 h) now redoes the study-section
-      run too (`study_section.enabled: true`): raise `--time`, or refresh with a config that
-      has `study_section.enabled: false` (`docs/scheduling.md`).
+- [x] **Decided:** the monthly refresh redoes the study-section run too, so `refresh.sbatch`
+      now asks for `--time=72:00:00` (was 4 h). Pending chain job 887499 was submitted with
+      4 h: cancel and resubmit it after pulling.
+- [ ] On the server: check `sinfo -p gpu2v100 -o "%l"` allows 72 h.
 - [x] **On the server, full test:** `docs/AGENT_BRIEF_full_test.md`. 1,412/1,412 steps in
       11:59:49, rerun a no-op, CIC recommended (0.523); 107 reviewers moved outside →
       peripheral. The timed refresh was not run.
